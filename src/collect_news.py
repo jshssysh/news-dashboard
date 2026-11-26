@@ -1282,6 +1282,11 @@ EMBED_GROUP_THRESHOLD = 0.80
 # '김남근의원 주계약자 공동도급 발의'에 건설협회 행사 기사가 붙음). 이슈의 처음 기사(출발점)와도
 # 이만큼은 비슷해야 붙인다.
 EMBED_ANCHOR_MIN = 0.75
+# 출발점은 처음 기사 하나만이 아니라 최근에 붙은 기사 몇 건도 함께 본다(2026-11-26). 며칠 이어지는
+# 사건은 첫 기사와 각도가 달라진다 - 11/25 고려아연 분쟁(첫 기사는 주주대표소송)에 주총 판결 분석·
+# 원아시아 펀드 손실 기사가 중심 유사도 0.86~0.90인데도 첫 기사와 멀어 막혀 1~3건짜리 카드 약
+# 10개로 갈라졌다. 최근 기사도 이 검사를 통과해 붙은 것이라, 전혀 다른 주제가 들어올 길은 그대로 막힌다.
+EMBED_ANCHOR_RECENT = 5
 # 글자 겹침 확인: 기사 제목의 글자 2-gram 중 붙일 이슈의 기사 제목들에도 있는 비율이 이 값 이상이어야
 # 붙인다. 11/03 12:01 남양유업 장학금 기사 11건이 '신세계 친족 독립경영 지분 조정'에 붙었는데
 # (그날 임베딩 일부 실패, 원인 미확정) 두 쪽 제목 겹침은 0.00~0.04였다. 한 달치 정답 쌍에서
@@ -1737,7 +1742,9 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
         for issue, g in hist[hist["기사링크"].isin(cache)].sort_values("수집일자").groupby("대표이슈"):
             names.append(issue)
             sums.append(np.sum([cache[l][0] for l in g["기사링크"]], axis=0))
-            anchors.append(cache[g["기사링크"].iloc[0]][0])  # 가장 먼저 수집된 기사
+            # 가장 먼저 수집된 기사 + 가장 최근에 붙은 기사 EMBED_ANCHOR_RECENT건(EMBED_ANCHOR_RECENT 주석)
+            anchor_links = [g["기사링크"].iloc[0]] + [l for l in g["기사링크"].iloc[1:].tail(EMBED_ANCHOR_RECENT)]
+            anchors.append([cache[l][0] for l in dict.fromkeys(anchor_links)])
             first = g["제목"].drop_duplicates().head(EMBED_TITLE_GRAM_TITLES)
             grams.append(set().union(*[_title_bigrams(x) for x in first]))
             gram_n.append(len(first))
@@ -1752,7 +1759,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
             sim = float(np.dot(v, c))
             if sim < EMBED_GROUP_THRESHOLD or sim <= best_sim:
                 continue
-            anchor_sim = float(np.dot(v, anchors[i]))
+            anchor_sim = max(float(np.dot(v, a)) for a in anchors[i])
             if anchor_sim < EMBED_ANCHOR_MIN:
                 near_miss = True  # 중심과는 가깝지만 출발점과 너무 다름 - 번짐으로 보고 막는다
                 continue
@@ -1785,7 +1792,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
             names.append(x["group_title"])
             sums.append(v.copy())
             cents.append(v.copy())
-            anchors.append(v.copy())
+            anchors.append([v.copy()])
             grams.append(set(xg))
             gram_n.append(1)
             mapping[x["link"]] = x["group_title"]
@@ -1797,7 +1804,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
     counts = hist["대표이슈"].value_counts().to_dict() if not hist.empty else {}
     for issue in mapping.values():
         counts[issue] = counts.get(issue, 0) + 1
-    _save_issue_merge_candidates(names, cents, anchors, grams, counts)
+    _save_issue_merge_candidates(names, cents, [a[0] for a in anchors], grams, counts)
 
     # 이슈 자동 합치기 - 이슈별 제목(이번에 붙은 기사 먼저, 그다음 최근 기사)으로 Gemini가 같은 사건인지 확인
     titles_by_issue = defaultdict(list)
