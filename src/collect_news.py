@@ -1302,6 +1302,69 @@ EMBED_TITLE_OVERLAP_MIN_GRAMS = 2
 # 판결 -> '삼성물산 하도급 분쟁 합의', 국감 총평 -> '두산그룹 공시대상기업집단' 등).
 # [(이 유사도 미만이면, 겹침이 이 값 이상이어야)] - 위에서부터 처음 맞는 줄을 쓴다.
 EMBED_BORDERLINE_OVERLAP = [(0.83, 0.35), (0.86, 0.25)]
+# 다른 회사 막기(2026-12-02): 기사 대부분(절반 이상)이 한 회사 이야기인 이슈에, 그 회사가 안 나오는 기사는
+# 유사도가 이 값 이상일 때만 붙인다. 12/01 'CJ프레시웨이 공정위제재'(기부금 리베이트)에 CJ제일제당 담합·
+# TRS 기사가 0.862로 붙어 카드 제목·요약·기사가 어긋났다. 11/18~12/02 붙은 6,334건 중 이 조건(0.90 미만)에
+# 걸리는 190건 표본은 한전 유출→미래에셋생명, 파리바게뜨→매일유업처럼 대부분 잘못 붙은 기사였다.
+# 같은 그룹의 짧은 표기(한진/한진칼, 삼성/삼성전자, BGF/BGF리테일)는 앞부분이 같으면 같은 회사로 본다.
+# 여러 회사가 섞인 이슈(동반성장지수 등)는 대표 회사가 없어 이 검사를 받지 않는다.
+EMBED_OTHER_COMPANY_MIN = 0.90
+EMBED_DOMINANT_COMPANY_SHARE = 0.5
+
+
+def _dominant_company(company_lists):
+    """[[회사, ...], ...] 중 회사가 있는 기사의 절반 이상에 나오는 회사. 없으면 ""."""
+    lists = [set(l) for l in company_lists if l]
+    if not lists:
+        return ""
+    from collections import Counter
+    top, n = Counter(c for l in lists for c in l).most_common(1)[0]
+    return top if n / len(lists) >= EMBED_DOMINANT_COMPANY_SHARE else ""
+
+
+# 그룹을 가리키는 끝말. 떼고 남은 이름(하나, BNK, 메리츠)을 그룹 이름으로 보고 계열사와 같은 회사로 친다.
+# 계열사끼리(CJ제일제당/CJ프레시웨이, 현대위아/현대모비스)는 다른 회사로 본다 - 다른 사건인 경우가 많았다.
+_GROUP_SUFFIXES = ("금융그룹", "금융지주", "그룹", "지주", "홀딩스")
+
+
+def _load_company_alias_map():
+    try:
+        adf = pd.read_csv(paths.COMPANY_ALIASES, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+        return {r["별칭"].strip(): r["대표이름"].strip() for _, r in adf.iterrows() if r["별칭"].strip()}
+    except Exception:
+        return {}
+
+
+_COMPANY_ALIAS_MAP = _load_company_alias_map()
+
+
+def _company_root(name):
+    name = _COMPANY_ALIAS_MAP.get(name, name)
+    for suf in _GROUP_SUFFIXES:
+        if name.endswith(suf) and len(name) > len(suf):
+            return name[: -len(suf)], True
+    return name, False
+
+
+def _same_company(a, b):
+    (ra, ga), (rb, gb) = _company_root(a), _company_root(b)
+    if ra == rb:
+        return True
+    # 한쪽이 그룹 이름이거나 짧은 표기(한진/한진칼, 삼성/삼성전자)면 앞부분이 같을 때 같은 회사로 본다
+    return (ga or len(ra) <= 2 or ra in rb) and rb.startswith(ra) or (gb or len(rb) <= 2 or rb in ra) and ra.startswith(rb)
+
+
+def _company_mismatch(dominant, companies, title):
+    """이슈 대표 회사가 있고, 기사에 회사가 적혀 있는데 그 회사가 기사 회사·제목 어디에도 없으면 True."""
+    if not dominant or not companies:
+        return False
+    if dominant in (title or ""):
+        return False
+    return not any(_same_company(dominant, c) for c in companies)
+
+
+def _split_companies(raw):
+    return [c.strip() for c in str(raw).split(COMPANY_SEP) if c.strip()] if isinstance(raw, str) else []
 EMBED_TITLE_GRAM_TITLES = 10  # 이슈 제목 글자를 모으는 제목 수(처음 수집된 것부터)
 EMBED_ATTACH_LOG_PATH = paths.EMBED_ATTACH_LOG  # 어떤 기사가 어느 이슈에 어떤 근거로 붙었는지(2주 보관)
 EMBED_ATTACH_LOG_DAYS = 14
@@ -1671,7 +1734,8 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
     hist = pd.DataFrame()
     if os.path.exists(history_file):
         try:
-            hist = pd.read_csv(history_file, usecols=["수집일자", "대표이슈", "제목", "AI요약", "중요도", "논조", "기사링크"],
+            hist = pd.read_csv(history_file, usecols=lambda c: c in {"수집일자", "대표이슈", "제목", "AI요약", "중요도",
+                                                                         "논조", "기사링크", "언급기업"},
                                encoding="utf-8-sig")
             cutoff = (datetime.now(KST) - timedelta(days=EMBED_RECENT_ISSUE_DAYS)).strftime("%Y-%m-%d")
             hist = hist[(hist["수집일자"].astype(str) >= cutoff) & hist["대표이슈"].notna()
@@ -1737,7 +1801,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
         print(f"[임베딩 묶기 실패 - 기존 이슈명 병합으로 처리] {EMBED_LAST_RESULT['text']}")
         return None
 
-    names, sums, anchors, grams, gram_n = [], [], [], [], []
+    names, sums, anchors, grams, gram_n, dominants = [], [], [], [], [], []
     if not hist.empty:
         for issue, g in hist[hist["기사링크"].isin(cache)].sort_values("수집일자").groupby("대표이슈"):
             names.append(issue)
@@ -1748,13 +1812,17 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
             first = g["제목"].drop_duplicates().head(EMBED_TITLE_GRAM_TITLES)
             grams.append(set().union(*[_title_bigrams(x) for x in first]))
             gram_n.append(len(first))
+            dominants.append(_dominant_company([_split_companies(c) for c in g.get("언급기업", pd.Series(dtype=str))]))
     n_recent = len(names)
     cents = [s / np.linalg.norm(s) for s in sums]
     mapping, attached, created, blocked, blocked_text, log = {}, 0, 0, 0, 0, []
+    blocked_company = 0
     for x in items:
         v = cache[x["link"]][0]
         xg = _title_bigrams(x["title"])
         best_i, best_sim, best_anchor, best_overlap, near_miss, text_miss = -1, -1.0, 0.0, 0.0, False, False
+        company_miss = False
+        x_companies = x.get("companies") or []
         for i, c in enumerate(cents):
             sim = float(np.dot(v, c))
             if sim < EMBED_GROUP_THRESHOLD or sim <= best_sim:
@@ -1768,6 +1836,9 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
             need = next((o for lim, o in EMBED_BORDERLINE_OVERLAP if sim < lim), EMBED_TITLE_OVERLAP_MIN)
             if overlap < need or shared < EMBED_TITLE_OVERLAP_MIN_GRAMS:
                 text_miss = True  # 벡터는 가깝다는데 제목 글자가 거의 안 겹침 - 다른 사건으로 보고 막는다
+                continue
+            if sim < EMBED_OTHER_COMPANY_MIN and _company_mismatch(dominants[i], x_companies, x["title"]):
+                company_miss = True  # 한 회사 이슈에 다른 회사 기사 - 유사도가 아주 높을 때만 붙인다
                 continue
             best_i, best_sim, best_anchor, best_overlap = i, sim, anchor_sim, overlap
         if best_i >= 0:
@@ -1789,16 +1860,19 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
         else:
             blocked += near_miss
             blocked_text += text_miss and not near_miss
+            blocked_company += company_miss and not near_miss and not text_miss
             names.append(x["group_title"])
             sums.append(v.copy())
             cents.append(v.copy())
             anchors.append([v.copy()])
             grams.append(set(xg))
             gram_n.append(1)
+            dominants.append(x_companies[0] if len(x_companies) == 1 else "")
             mapping[x["link"]] = x["group_title"]
             created += 1
             log.append((x["ts"], x["link"], x["title"], x["group_title"],
-                        "새 묶음" + (" (번짐 방지)" if near_miss else "") + (" (제목 겹침 부족)" if text_miss else ""),
+                        "새 묶음" + (" (번짐 방지)" if near_miss else "") + (" (제목 겹침 부족)" if text_miss else "")
+                        + (" (다른 회사)" if company_miss else ""),
                         "", "", ""))
     _save_attach_log(log)
     counts = hist["대표이슈"].value_counts().to_dict() if not hist.empty else {}
@@ -1830,7 +1904,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
     EMBED_LAST_RESULT["text"] = (f"{'일부 성공' if skipped else '성공'}(대상 {len(items) + len(skipped)}건, {budget_text}"
                                  f"새로 임베딩 {len(to_embed)}건 중 실패 {failed}건, 최근 이슈 {n_recent}개와 비교, "
                                  f"기존 이슈에 붙음 {attached}건, 새 묶음 {created}개, 번짐 방지로 막음 {blocked}건, "
-                                 f"제목 겹침 부족으로 막음 {blocked_text}건, "
+                                 f"제목 겹침 부족으로 막음 {blocked_text}건, 다른 회사로 막음 {blocked_company}건, "
                                  f"기존 방식으로 넘김 {len(skipped)}건)")
     print(f"[임베딩 묶기] 모델 {model} - {EMBED_LAST_RESULT['text']}")
     return mapping
@@ -2684,7 +2758,8 @@ def main():
         # 5점 기사는 아래 이슈명 병합(같은 당사자·최근 3일)으로 처리된다.
         candidates = [
             {"link": r[8], "title": r[3], "description": desc_by_link.get(r[8], "")[:ANALYZE_DESCRIPTION_CHARS],
-             "group_title": r[2], "score": r[7], "ts": r[0], "group_key": group_by_link.get(r[8], r[8])}
+             "group_title": r[2], "score": r[7], "ts": r[0], "group_key": group_by_link.get(r[8], r[8]),
+             "companies": _split_companies(r[10])}
             for r in rows if r[6] != "판단 실패" and r[7] >= EMBED_MIN_SCORE
         ]
         issue_by_link = assign_issues_by_embedding(candidates, embed_model)
