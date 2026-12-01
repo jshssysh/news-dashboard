@@ -1157,7 +1157,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
           </span>
         </div>
         <button id="billStarredToggle" class="star-filter-btn">☆</button>
-        <input type="text" id="billSearchInput" class="search-input" placeholder="법안명, 발의자에서 검색">
+        <input type="text" id="billSearchInput" class="search-input" placeholder="법안명, 발의자, 의안번호에서 검색">
       </div>
       <div class="filter-section" id="committeeFilterSection">
         <div class="filter-section-header">
@@ -1376,7 +1376,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-01 07:59 (GitHub Actions에서 자동 생성됨)</div>
+  <div class="generated-note">생성 시각: 2026-12-01 09:28 (GitHub Actions에서 자동 생성됨)</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -3514,7 +3514,7 @@ function billMatchesGlobalFilters(b, starred) {
   if (state.billStarredOnly && !starred.has(b.id)) return false;
   if (state.billProposer && b.repProposer !== state.billProposer) return false;
   if (state.billOutcomeBucket && billOutcomeBucket(b.result) !== state.billOutcomeBucket) return false;
-  if (state.billSearch && !matchesSearchTokens([b.name, b.proposer, b.summary], state.billSearch)) return false;
+  if (state.billSearch && !matchesSearchTokens([b.name, b.proposer, b.summary, String(b.no || "")], state.billSearch)) return false;
   // 제안일 기준 날짜 필터(입법 탭 전용) - proposeDate가 bill_list.csv의 "제안일"
   // 그대로라 <input type=date> 값("YYYY-MM-DD")과 형식이 이미 같아서 구분자
   // 변환 없이 바로 문자열 비교한다(뉴스 탭 scopedRows와 다른 점).
@@ -3530,7 +3530,7 @@ function billMatchesNonDateFilters(b, starred) {
   if (state.billStarredOnly && !starred.has(b.id)) return false;
   if (state.billProposer && b.repProposer !== state.billProposer) return false;
   if (state.billOutcomeBucket && billOutcomeBucket(b.result) !== state.billOutcomeBucket) return false;
-  if (state.billSearch && !matchesSearchTokens([b.name, b.proposer, b.summary], state.billSearch)) return false;
+  if (state.billSearch && !matchesSearchTokens([b.name, b.proposer, b.summary, String(b.no || "")], state.billSearch)) return false;
   return true;
 }
 
@@ -3719,7 +3719,7 @@ function renderBillList() {
   if (state.billProposer) filtered = filtered.filter(b => b.repProposer === state.billProposer);
   if (state.billOutcomeBucket) filtered = filtered.filter(b => billOutcomeBucket(b.result) === state.billOutcomeBucket);
   if (state.billSearch) {
-    filtered = filtered.filter(b => matchesSearchTokens([b.name, b.proposer, b.summary], state.billSearch));
+    filtered = filtered.filter(b => matchesSearchTokens([b.name, b.proposer, b.summary, String(b.no || "")], state.billSearch));
   }
   filtered.sort((a,b) => ((b.changed?1:0) - (a.changed?1:0)) || (b.proposeDate||'').localeCompare(a.proposeDate||''));
 
