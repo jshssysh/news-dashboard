@@ -7,6 +7,7 @@
 |---|---|---|---|---|
 | `capital_market`(기본) | 주요 인사 발언 - 주주관련 (`naver-shareholder-once.yml`) | 대통령·금융위원장·금감원장 등 7인 | 7 × 26 = 182개 | `naver-candidates` / `naver_후보_YYMMDD.xlsx` |
 | `fair_trade` | 주요 인사 발언 - 공정거래관련 (`naver-fairtrade-once.yml`) | 대통령·공정위원장(주병기) | 2 × 30 + 대통령 강한 표현 8 = 68개 | `naver-candidates-fairtrade` / `naver_후보_공정거래_YYMMDD.xlsx` |
+| `ftc_activity` | 공정위 활동 - 26년 1월~현재 (`naver-ftc-activity-once.yml`) | 공정위(기관)·공정위원장(주병기) | 2 × 41 = 82개 | `naver-candidates-ftc-activity` / `naver_후보_공정위활동_YYMMDD.xlsx` |
 
 새 주제는 yaml 파일을 하나 더 만들고 워크플로 파일을 복사해 `--topic`·이름·Artifact 이름만 바꾸면 된다.
 대시보드 수집(`src/`)과 관계없는 일회성 도구이며, 결과 파일은 저장소에 커밋하지 않는다.
