@@ -1860,7 +1860,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
         else:
             blocked += near_miss
             blocked_text += text_miss and not near_miss
-            blocked_company += company_miss and not near_miss and not text_miss
+            blocked_company += company_miss  # 다른 막음 이유와 겹쳐도 센다(기록의 "(다른 회사)" 표시와 같은 기준)
             names.append(x["group_title"])
             sums.append(v.copy())
             cents.append(v.copy())
@@ -1904,7 +1904,7 @@ def assign_issues_by_embedding(new_items, model, history_file=paths.NEWS_LIST):
     EMBED_LAST_RESULT["text"] = (f"{'일부 성공' if skipped else '성공'}(대상 {len(items) + len(skipped)}건, {budget_text}"
                                  f"새로 임베딩 {len(to_embed)}건 중 실패 {failed}건, 최근 이슈 {n_recent}개와 비교, "
                                  f"기존 이슈에 붙음 {attached}건, 새 묶음 {created}개, 번짐 방지로 막음 {blocked}건, "
-                                 f"제목 겹침 부족으로 막음 {blocked_text}건, 다른 회사로 막음 {blocked_company}건, "
+                                 f"제목 겹침 부족으로 막음 {blocked_text}건, 다른 회사로 막음 {blocked_company}건(다른 이유와 겹침 포함), "
                                  f"기존 방식으로 넘김 {len(skipped)}건)")
     print(f"[임베딩 묶기] 모델 {model} - {EMBED_LAST_RESULT['text']}")
     return mapping
