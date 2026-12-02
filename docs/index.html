@@ -1376,7 +1376,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-03 07:22 (GitHub Actions에서 자동 생성됨)</div>
+  <div class="generated-note">생성 시각: 2026-12-03 07:39 (GitHub Actions에서 자동 생성됨)</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -4649,6 +4649,12 @@ const LAW_SEARCH_KIND_RANK = { '법률': 0, '시행령': 1, '대통령령': 1, '
 function lawSearchWords(q) {
   return [...new Set(q.trim().toLowerCase().split(/\s+/).filter(w => w.length >= 1))];
 }
+// 띄어쓰기가 달라도 찾도록 검색어·조문 양쪽의 공백을 지우고 비교한다(조문별 결과는 한 번만 만들어 둔다).
+const lawNz = s => (s || '').toLowerCase().replace(/\s+/g, '');
+function lawDocNz(doc) {
+  if (!doc._nz) doc._nz = (doc.a || []).map(([, title, text]) => [lawNz(title), lawNz(text)]);
+  return doc._nz;
+}
 let lawSearchScope = null;  // 고른 부처·법의 법령·행정규칙 이름 집합(null이면 전체)
 function lawSearch(words, kind) {
   const hits = [];
@@ -4656,9 +4662,10 @@ function lawSearch(words, kind) {
     if (lawSearchScope && !lawSearchScope.has(doc.name)) return;
     const docKind = doc.t === 'rule' ? '행정규칙' : lawKindLabel(doc.name, doc.kind);
     if (kind !== '전체' && !lawListKindMatches({ type: doc.t, kind: docKind }, kind)) return;
-    const nameHay = `${doc.name} ${doc.abbr || ''}`.toLowerCase();
-    (doc.a || []).forEach(([no, title, text]) => {
-      const t = (title || '').toLowerCase(), b = (text || '').toLowerCase();
+    const nameHay = lawNz(`${doc.name} ${doc.abbr || ''}`);
+    const nz = lawDocNz(doc);
+    (doc.a || []).forEach(([no, title, text], i) => {
+      const [t, b] = nz[i];
       let score = 0;
       for (const w of words) {
         if (t.includes(w)) score += 3;
@@ -4676,21 +4683,24 @@ function lawSearch(words, kind) {
 function lawSearchDocNames(words) {
   const names = new Set();
   (LAW_TEXTS || []).forEach(doc => {
-    const nameHay = `${doc.name} ${doc.abbr || ''}`.toLowerCase();
-    if ((doc.a || []).some(([, title, text]) => {
-      const t = (title || '').toLowerCase(), b = (text || '').toLowerCase();
-      return words.every(w => t.includes(w) || b.includes(w) || nameHay.includes(w));
-    })) names.add(doc.name);
+    const nameHay = lawNz(`${doc.name} ${doc.abbr || ''}`);
+    if (lawDocNz(doc).some(([t, b]) => words.every(w => t.includes(w) || b.includes(w) || nameHay.includes(w))))
+      names.add(doc.name);
   });
   return names;
 }
 function lawSnippet(text, words, size = 150) {
-  const lower = text.toLowerCase();
-  const pos = Math.min(...words.map(w => lower.indexOf(w)).filter(i => i >= 0), text.length);
+  // 단어의 글자 사이에 공백이 있어도 걸리게 글자마다 \s*를 끼운 패턴으로 찾는다.
+  const pats = [...words].sort((a, b) => b.length - a.length).map(w =>
+    [...w.replace(/\s+/g, '')].map(c => escHtml(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
+  const rawPats = [...words].map(w =>
+    [...w.replace(/\s+/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
+  const poss = rawPats.map(p => text.search(new RegExp(p, 'i'))).filter(i => i >= 0);
+  const pos = Math.min(...poss, text.length);
   const start = Math.max(0, pos - 40);
   let s = escHtml((start ? '…' : '') + text.slice(start, start + size) + (start + size < text.length ? '…' : ''));
-  words.map(escHtml).sort((a, b) => b.length - a.length).forEach(w => {
-    s = s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark class="ins">${m}</mark>`);
+  pats.forEach(p => {
+    s = s.replace(new RegExp(p, 'gi'), m => `<mark class="ins">${m}</mark>`);
   });
   return s;
 }
