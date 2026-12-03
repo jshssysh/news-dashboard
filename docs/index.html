@@ -303,6 +303,15 @@ a.badge-skipped:hover { text-decoration: underline; }
 .lawlist-file .chip-category { font-size: 0.78em; padding: 1px 6px; }
 .lawlist-file-links { font-size: 0.92em; margin-left: 4px; }
 .lawlist-file-links a, .lawsearch-title a { color: var(--app-primary); }
+.lawpending { margin: 0 0 14px; padding: 8px 10px; border: 1px dashed var(--app-border); border-radius: 8px; }
+.lawpending > summary { cursor: pointer; font-weight: 700; font-size: 0.9em; }
+.lawpending-note { font-size: 0.78em; opacity: 0.7; margin: 4px 0 6px; }
+.lawpending-item { padding: 6px 0; border-top: 1px solid var(--app-border); }
+.lawpending-item:first-of-type { border-top: none; }
+.lawpending-item > summary { cursor: pointer; font-size: 0.9em; }
+.lawpending-item .chip-category { font-size: 0.72em; padding: 1px 6px; margin-right: 4px; }
+.lawpending-meta { font-size: 0.8em; opacity: 0.75; margin-left: 4px; }
+.lawpending-bill { font-size: 0.84em; padding: 3px 0 3px 12px; line-height: 1.5; }
 .lawsearch-head { font-size: 0.82em; opacity: 0.75; margin: 4px 0 8px; }
 #lawSearchArea:not(:empty) { margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--app-border); }
 .lawsearch-hit { padding: 7px 0; border-top: 1px solid var(--app-border); }
@@ -1272,6 +1281,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
       <div class="cat-chip-row sublaw-law-row" id="lawListLawRow"></div>
       <div class="cat-chip-row sublaw-law-row" id="lawListKindRow"></div>
       <div class="sublaw-body">
+        <div id="lawPendingArea"></div>
         <div id="lawSearchArea"></div>
         <div id="lawListArea"><div class='info-box'>법령 목록을 불러오는 중…</div></div>
         <button type="button" id="lawListMoreBtn" class="archive-toggle-link" style="display:none;"></button>
@@ -1376,7 +1386,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-03 07:57 (GitHub Actions에서 자동 생성됨)</div>
+  <div class="generated-note">생성 시각: 2026-12-03 09:44 (GitHub Actions에서 자동 생성됨)</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -4150,7 +4160,7 @@ const SUB_LAW_MINISTRY_ORDER = [
   ['법무부', '법무부'], ['개인정보보호위원회', '개인정보위'], ['국토교통부', '국토부'],
   ['재정경제부', '재경부'], ['기획재정부', '기재부'], ['행정안전부', '행안부'],
   ['기후에너지환경부', '기후환경부'], ['환경부', '환경부'], ['산업통상부', '산업부'],
-  ['산업통상자원부', '산업부'], ['지식재산처', '지식재산처'], ['특허청', '특허청'],
+  ['산업통상자원부', '산업부'], ['중소벤처기업부', '중기부'], ['지식재산처', '지식재산처'], ['특허청', '특허청'],
   ['문화체육관광부', '문체부'], ['식품의약품안전처', '식약처'],
 ];
 const SUB_LAW_MINISTRY_ABBR = Object.fromEntries(SUB_LAW_MINISTRY_ORDER);
@@ -4781,6 +4791,28 @@ function openLawFullModal(doc, targetNo, words) {
   }
 }
 
+// ── 제정 예정 법안: 아직 법이 아니라 조문은 없고, 뉴스에 이름이 나온 법안만 모아 보인다(generate_html.build_pending_laws) ──
+function renderLawPending(box, words) {
+  const all = LAW_META.pending || [];
+  const list = !words.length ? all : all.filter(p => {
+    const hay = lawNz([p.name, ...(p.alias || []), ...p.bills.map(b => b.name)].join(' '));
+    return words.every(w => hay.includes(lawNz(w)));
+  });
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<details class="lawpending"${words.length ? ' open' : ''}>
+    <summary>제정 예정 법안 ${fmtN(list.length)}개 <span class="lawpending-meta">뉴스에 이름이 나온 아직 법이 아닌 제정안</span></summary>
+    <div class="lawpending-note">국회에 발의돼 심사 중인 제정안입니다. 아직 시행되는 법이 아니라 조문 검색에는 들어 있지 않습니다. 공포되면 다음 법령 수집 때 위 법령 목록에 나옵니다.</div>
+    ${list.map(p => `<details class="lawpending-item">
+      <summary><span class="chip-category">${escHtml(p.stage)}</span><b>${escHtml(p.name)}</b>${p.alias && p.alias.length ? `<span class="lawpending-meta">(${escHtml(p.alias.join(', '))})</span>` : ''}
+        <span class="lawpending-meta">뉴스 ${fmtN(p.news)}건 · 법안 ${fmtN(p.nBills)}건 · 최근 기사 ${escHtml((p.lastNews || '').slice(5))}</span></summary>
+      ${p.bills.map(b => `<div class="lawpending-bill"><span class="chip-category">${escHtml(b.stage)}</span>
+        <a href="https://likms.assembly.go.kr/bill/billDetail.do?billId=${encodeURIComponent(b.id)}" target="_blank" rel="noopener">${escHtml(b.name)}</a>
+        <span class="lawpending-meta">${escHtml(b.committee)}${b.proposer ? ' · ' + escHtml(b.proposer.replace(/\(.*$/, '')) : ''}${b.date ? ' · ' + escHtml(b.date) : ''}</span></div>`).join('')}
+      ${p.nBills > p.bills.length ? `<div class="lawpending-bill lawpending-meta">…외 ${fmtN(p.nBills - p.bills.length)}건은 입법 탭에서 보세요</div>` : ''}
+    </details>`).join('')}
+  </details>`;
+}
+
 function renderLawListPanel() {
   const today = todayKstIso();
   const q = lawListQuery.trim().toLowerCase();
@@ -4840,6 +4872,7 @@ function renderLawListPanel() {
   // 조문 검색도 고른 부처·법 안에서만 찾는다(종류는 lawSearch가 거른다).
   lawSearchScope = (lawListMinistry === '전체' && lawListLaw === '전체') ? null : new Set(byLaw.map(g => g.name));
   renderLawSearchResults(document.getElementById('lawSearchArea'), lawListQuery);
+  renderLawPending(document.getElementById('lawPendingArea'), qWords);
   const listEl = document.getElementById('lawListArea');
   // 검색 중에 이름·개정 내용으로 걸린 카드가 없으면 조문 검색 결과만 보이게 카드 칸을 비운다.
   listEl.innerHTML = (q && !list.length) ? '' : (q ? `<div class="lawsearch-head">이름·개정 내용에 단어가 모두 든 법령 ${fmtN(list.length)}개</div>` : '')
