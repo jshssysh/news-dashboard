@@ -112,6 +112,62 @@ def promo_cap(title, category):
     return None
 
 
+# '인사' 분야 정리(2026-12-04). 수집 프롬프트는 "공정위·국토부·환경부·노동부·중기부·대한상의·한경협·경총의
+# 임원급 이상 인사·부고"만 인사로 두라고 하지만, Gemini가 "인사말"·"인사혁신처"·"국내외 인사 참석"처럼 단어만
+# 든 기사와 금융사 CEO 인선·오너 일가 기사까지 인사로 분류해 왔다(12/03 인사 54카드 중 8개 기관 표시는 19개).
+# 인사는 점수가 5로 고정돼 지배구조로 가야 할 기사가 뒤로 밀리므로, 화면에서 한 번 더 걸러 옮긴다.
+# 데이터(news_list.csv)는 그대로 둔다. 수집 쪽 프롬프트도 같이 고쳤으니 새 기사는 점차 줄어든다.
+PERSONNEL_ORGS = re.compile(r"공정위|공정거래위원회|국토부|국토교통부|환경부|기후에너지환경부|기후부|고용노동부|노동부"
+                            r"|중기부|중소벤처기업부|대한상의|대한상공회의소|한경협|한국경제인협회|경총|한국경영자총협회")
+PERSONNEL_ACTION = re.compile(r"임명|승진|선임|내정|전보|취임|이임|퇴임|사의|발령|신임|부고|별세|빈소|부친상|모친상|장모상|빙부상"
+                              r"|인사\s?(단행|발령|발표|조치|이동)|정기\s?인사|임원\s?인사|고위직|1급|2급|국장급|과장급"
+                              r"|\[인사|\[부고|인사추적|인사키워드|연임|후보\s?추천")
+PERSONNEL_NOISE = re.compile(r"인사말|인사혁신처|인사처|균형인사|국내외 인사|주요 인사|각계 인사|인사\s?\d+\s?여?명|인사들")
+PERSONNEL_FINANCE = re.compile(r"은행|금융지주|금융그룹|하나금융|신한금융|KB금융|우리금융|농협금융|증권|카드|보험|캐피탈|저축은행|지주")
+PERSONNEL_FINANCE_ROLE = re.compile(r"대표|행장|회장|사장|CEO|부행장|임원|인사|내정|선임|발탁|추천|연임|후보|수장")
+PERSONNEL_OWNER = re.compile(r"오너|총수|승계|경영권|이사회|사익|(?<!부)회장|장녀|장남|[23]세|경영\s?참여|경영\s?중심")
+FINANCE_GROUPS = [("하나", "하나금융"), ("신한", "신한금융"), ("KB|국민", "KB금융"), ("우리", "우리금융"),
+                  ("농협|NH", "농협금융"), ("BNK", "BNK금융"), ("iM|DGB", "iM금융"), ("JB", "JB금융")]
+
+
+def reclassify_personnel(title, summary, issue):
+    """분야가 '인사'인 기사 하나를 보고 인사로 둘 만하면 None, 아니면 (새 분야, 점수 하한, 새 이슈명)."""
+    t, sm = str(title or ""), str(summary or "")
+    if (PERSONNEL_ACTION.search(t) and PERSONNEL_ORGS.search(t + " " + sm)
+            and not PERSONNEL_NOISE.search(t)):
+        return None
+    if PERSONNEL_NOISE.search(t):
+        return ("기타", 0, None)
+    if (PERSONNEL_FINANCE.search(t) and PERSONNEL_FINANCE_ROLE.search(t)
+            and not re.search(r"금융위|금감원|금융감독원", t)):
+        # 같은 인선을 기사마다 인물 이름으로 따로 묶은 카드(하나금융 CEO 인선 15개)가 지배구조 탭을 덮지 않게 그룹별로 모은다
+        for pat, name in FINANCE_GROUPS:
+            if re.search(pat, t):
+                return ("지배구조", 6, f"{name} 임원 인선")
+        return ("지배구조", 6, None)
+    if PERSONNEL_OWNER.search(t):
+        return ("지배구조", 6, None)
+    return ("기타", 0, None)
+
+
+def apply_personnel_cleanup(df):
+    if df.empty or '분야' not in df.columns:
+        return df
+    df = df.copy()
+    summaries = df['AI요약'] if 'AI요약' in df.columns else pd.Series('', index=df.index)
+    for idx in df.index[df['분야'] == '인사']:
+        r = reclassify_personnel(df.at[idx, '제목'], summaries.at[idx], df.at[idx, '대표이슈'])
+        if r is None:
+            continue
+        cat, floor, issue = r
+        df.at[idx, '분야'] = cat
+        if floor:
+            df.at[idx, '중요도'] = max(int(df.at[idx, '중요도']), floor)
+        if issue:
+            df.at[idx, '대표이슈'] = issue
+    return df
+
+
 def load_data():
     try:
         df = pd.read_csv(paths.NEWS_LIST)
@@ -128,6 +184,7 @@ def load_data():
     caps = [promo_cap(t, c) for t, c in zip(df['제목'], df['분야'])]
     capped = [min(v, cap) if cap is not None else v for v, cap in zip(df['중요도'], caps)]
     df['중요도'] = capped
+    df = apply_personnel_cleanup(df)
     df['pub_dt'] = pd.to_datetime(df['발행일시'], format='%Y-%m-%d %H:%M', errors='coerce') if '발행일시' in df.columns else pd.NaT
     df = df[~df['분야'].isin(HIDDEN_CATEGORIES)]
     # "미분석"은 skip_ai 개발/테스트 실행이 남긴 더미 데이터라 대시보드에 절대 노출하지 않는다
