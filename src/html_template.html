@@ -4700,19 +4700,21 @@ function lawSearchDocNames(words) {
   return names;
 }
 function lawSnippet(text, words, size = 150) {
-  // 단어의 글자 사이에 공백이 있어도 걸리게 글자마다 \s*를 끼운 패턴으로 찾는다.
-  const pats = [...words].sort((a, b) => b.length - a.length).map(w =>
-    [...w.replace(/\s+/g, '')].map(c => escHtml(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
-  const rawPats = [...words].map(w =>
-    [...w.replace(/\s+/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
-  const poss = rawPats.map(p => text.search(new RegExp(p, 'i'))).filter(i => i >= 0);
-  const pos = Math.min(...poss, text.length);
+  // 단어의 글자 사이에 공백이 있어도 걸리게 글자마다 \s*를 끼운 패턴으로 찾는다. 띄어 쓴 단어를 이어 붙인
+  // 말("가격 재결정" -> 가격재결정)이 본문에 그대로 있으면 그 자리를 먼저 보여 주고 한 덩어리로 표시한다.
+  const esc = c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const build = (ws, enc) => ws.map(w => [...w.replace(/\s+/g, '')].map(c => esc(enc ? escHtml(c) : c)).join('\\s*'));
+  const phrase = words.length > 1 ? [words.join('')] : [];
+  const cand = [...phrase, ...words];
+  const raw = build(cand, false);
+  const phrasePos = phrase.length ? text.search(new RegExp(raw[0], 'i')) : -1;
+  const pos = phrasePos >= 0 ? phrasePos
+    : Math.min(...raw.slice(phrase.length).map(p => text.search(new RegExp(p, 'i'))).filter(i => i >= 0), text.length);
   const start = Math.max(0, pos - 40);
-  let s = escHtml((start ? '…' : '') + text.slice(start, start + size) + (start + size < text.length ? '…' : ''));
-  pats.forEach(p => {
-    s = s.replace(new RegExp(p, 'gi'), m => `<mark class="ins">${m}</mark>`);
-  });
-  return s;
+  const s = escHtml((start ? '…' : '') + text.slice(start, start + size) + (start + size < text.length ? '…' : ''));
+  // 한 번에 바꿔야 이미 표시한 자리 안을 또 표시하지 않는다(긴 말 먼저).
+  const alt = build(cand, true).sort((a, b) => b.length - a.length).join('|');
+  return s.replace(new RegExp(alt, 'gi'), m => `<mark class="ins">${m}</mark>`);
 }
 function lawHitLink(h) {
   if (h.doc.t === 'rule') return ruleLink(h.doc.name);
