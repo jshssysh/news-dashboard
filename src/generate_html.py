@@ -384,6 +384,114 @@ def load_subordinate_laws(diffs=None):
     ]
 
 
+# ── 제정 예정 법안(법령 탭) ───────────────────────────────────────────────
+# 아직 법이 아니라 조문을 못 받는 법을, 뉴스에 이름이 나온 것만 "제정 예정"으로 법령 탭에 보인다(2026-12-03 사용자 요청).
+# 뉴스에는 정식 이름 대신 "노란봉투법", "초광역특구법"처럼 줄인 이름이 나오므로, 뉴스 제목·AI요약에서 "○○법"
+# 이름을 뽑아 5건 이상 나온 것(PENDING_MIN_NEWS)을 제정안 이름과 맞춰 본다. 이미 있는 법(법령 탭 수록)의 별칭과,
+# 뜻이 넓어 엉뚱한 법안이 걸리는 말(PENDING_STOP_TERMS)은 뺀다. 엉뚱한 법안이 보이면 여기에 말을 더한다.
+PENDING_MIN_NEWS = 5
+PENDING_STOP_TERMS = {
+    "공정거래", "불공정거래", "지배구조", "공정화", "거래공정화", "노동조합", "노동관계", "동물보호", "정치자금",
+    "개정", "특별", "기본", "신규", "관련", "해당", "새로운", "현행", "모든", "이른바", "각종", "기존",
+}
+PENDING_STAGE_RANK = {"입안 및 발의": 0, "상임위 심사": 1, "법사위 심사": 2, "본회의 의결": 3}
+PENDING_TERM_RE = re.compile(r"([가-힣]{2,12})법(?![가-힣])")
+PENDING_MAX_BILLS = 20
+
+
+def _pending_stem(term):
+    return re.sub(r"(기본|특별|진흥|촉진|지원|육성|발전|산업|업)$", "", term)
+
+
+def _pending_core(bill_name):
+    n = _law_key(bill_name)
+    n = re.sub(r"(에관한)?(특별)?(법률)?안$", "", n)
+    return re.sub(r"(에관한)?(특별)?법률?$", "", n)
+
+
+def _pending_match(stem, core):
+    """줄인 말이 법안명에 들었는지 - 그대로 들었거나, 앞 3글자가 붙어 있고 나머지 글자가 순서대로 흩어져 있으면
+    (초광역특구 -> 초광역권전략산업특구) 맞는 것으로 본다."""
+    if stem in core:
+        return True
+    i = core.find(stem[:3])
+    if i < 0:
+        return False
+    pos = i + 3
+    window = core[:i + len(stem) + 12]
+    for ch in stem[3:]:
+        pos = window.find(ch, pos)
+        if pos < 0:
+            return False
+        pos += 1
+    return True
+
+
+def build_pending_laws(bills, covered_keys):
+    """[{name, alias, news, lastNews, stage, bills: [...]}] - 뉴스에 많이 나온 순."""
+    if not os.path.exists(paths.NEWS_LIST):
+        return []
+    try:
+        ndf = pd.read_csv(paths.NEWS_LIST, usecols=["수집일자", "제목", "AI요약", "기사링크"])
+    except Exception:
+        return []
+    ndf = ndf.drop_duplicates("기사링크")
+    articles_by_term = {}
+    last_by_term = {}
+    for _, row in ndf.iterrows():
+        text = f"{row['제목'] if isinstance(row['제목'], str) else ''} {row['AI요약'] if isinstance(row['AI요약'], str) else ''}"
+        day = str(row["수집일자"])[:10]
+        for term in set(PENDING_TERM_RE.findall(text)):
+            articles_by_term.setdefault(term, set()).add(row["기사링크"])
+            if day > last_by_term.get(term, ""):
+                last_by_term[term] = day
+    terms = {}
+    for term, links in articles_by_term.items():
+        stem = _pending_stem(term)
+        if len(links) < PENDING_MIN_NEWS or len(stem) < 3 or term in PENDING_STOP_TERMS or stem in PENDING_STOP_TERMS:
+            continue
+        if _law_key(term + "법") in covered_keys or _law_key(stem + "법") in covered_keys:
+            continue
+        terms[term] = stem
+    # 제정안만: 이름에 개정·폐지가 없고, 폐기·공포된 것이 아닌 것.
+    candidates = [b for b in bills
+                  if not re.search(r"개정|폐지", b.get("name", ""))
+                  and b.get("result", "") not in ("공포", "대안반영폐기", "정부이송")
+                  and b.get("stage", "") in PENDING_STAGE_RANK]
+    groups = {}
+    for b in candidates:
+        core = _pending_core(b["name"])
+        hits = [t for t, st in terms.items() if _pending_match(st, core)]
+        if not hits:
+            continue
+        # 가장 구체적인(긴) 말로 묶는다. 줄기가 같은 말(디지털자산법·디지털자산기본법)은 한 묶음.
+        best = max(hits, key=lambda t: (len(terms[t]), len(articles_by_term[t])))
+        groups.setdefault(terms[best], {"bills": []})
+        groups[terms[best]]["bills"].append(b)
+    out = []
+    for stem, g in groups.items():
+        member_terms = [t for t, st in terms.items() if st == stem]
+        links = set().union(*(articles_by_term[t] for t in member_terms))
+        member_terms.sort(key=lambda t: -len(articles_by_term[t]))
+        # 앞선 단계 먼저, 같은 단계면 최근 발의 먼저.
+        bills_sorted = sorted(g["bills"], key=lambda b: b.get("proposeDate") or "", reverse=True)
+        bills_sorted.sort(key=lambda b: -PENDING_STAGE_RANK.get(b.get("stage", ""), 0))
+        out.append({
+            "name": member_terms[0] + "법",
+            "alias": [t + "법" for t in member_terms[1:]],
+            "news": len(links),
+            "lastNews": max(last_by_term.get(t, "") for t in member_terms),
+            "stage": bills_sorted[0].get("stage", ""),
+            "nBills": len(bills_sorted),
+            "bills": [{"id": b.get("id", ""), "no": b.get("no", ""), "name": b["name"],
+                       "committee": b.get("committee") or "", "proposer": b.get("repProposer") or b.get("proposer") or "",
+                       "date": b.get("proposeDate") or "", "stage": b.get("stage", ""), "status": b.get("status", "")}
+                      for b in bills_sorted[:PENDING_MAX_BILLS]],
+        })
+    out.sort(key=lambda x: -x["news"])
+    return out
+
+
 def load_law_texts():
     """collect_law_texts.py가 받은 law_texts.json을 화면용 둘로 나눈다.
     meta: 행정규칙 목록(제개정이유·별표서식 포함)과 법령별 별표·서식 파일 목록 - 작아서 탭을 열 때 받는다.
@@ -975,6 +1083,10 @@ def build():
                              for r in subordinate_laws if r["mst"] in subordinate_law_diffs}
     effective_matched = attach_effective_dates(bills, subordinate_laws)
     law_meta, law_texts = load_law_texts()
+    # 이미 법령 탭에 있는 법의 이름·약칭(제정 예정 후보에서 뺀다).
+    covered_keys = {_law_key(r.get("name", "")) for r in subordinate_laws} | {_law_key(r.get("abbr", "")) for r in subordinate_laws if r.get("abbr")}
+    covered_keys |= {_law_key(d.get("name", "")) for d in law_texts} | {_law_key(d.get("abbr", "")) for d in law_texts if d.get("abbr")}
+    law_meta["pending"] = build_pending_laws(bills, covered_keys)
 
     now_kst = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
 
