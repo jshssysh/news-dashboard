@@ -1386,7 +1386,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-03 12:25 (GitHub Actions에서 자동 생성됨)</div>
+  <div class="generated-note">생성 시각: 2026-12-03 16:01 (GitHub Actions에서 자동 생성됨)</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -2696,9 +2696,9 @@ function openMemberNewsPopup(m) {
 // 공백을 지우고 비교한다. 단어를 여러 개 쓰면(예: "허성무 40일") 단어별로 나눠
 // 서로 다른 필드(이름/요약 등)에 흩어져 있어도 전부 있어야 찾아지는 AND 검색이다.
 function matchesSearchTokens(fields, query) {
-  const tokens = (query || '').toLowerCase().split(/\s+/).filter(Boolean).map(t => t.replace(/\s+/g, ''));
+  const tokens = (query || '').toLowerCase().split(/\s+/).filter(Boolean).map(t => t.replace(/[\s·ㆍ・]+/g, ''));
   if (!tokens.length) return true;
-  const combined = fields.map(f => (f || '').toLowerCase().replace(/\s+/g, '')).join(' ');
+  const combined = fields.map(f => (f || '').toLowerCase().replace(/[\s·ㆍ・]+/g, '')).join(' ');
   return tokens.every(tok => combined.includes(tok));
 }
 
@@ -4657,12 +4657,33 @@ function bindSubLawItems(root) {
 // 단어는 3점, 본문은 1점, 법령 이름에만 든 단어는 0.5점 - 같은 점수면 법률 → 시행령 → 시행규칙 → 행정규칙.
 const LAW_SEARCH_KIND_RANK = { '법률': 0, '시행령': 1, '대통령령': 1, '시행규칙': 2, '총리령': 2, '부령': 2 };
 function lawSearchWords(q) {
-  return [...new Set(q.trim().toLowerCase().split(/\s+/).filter(w => w.length >= 1))];
+  return [...new Set(q.trim().toLowerCase().split(/\s+/).map(lawNz).filter(w => w.length >= 1))];
 }
 // 띄어쓰기가 달라도 찾도록 검색어·조문 양쪽의 공백을 지우고 비교한다(조문별 결과는 한 번만 만들어 둔다).
-const lawNz = s => (s || '').toLowerCase().replace(/\s+/g, '');
+// 법제처는 "표시ㆍ광고"처럼 가운뎃점(ㆍ)을 쓰는데 사용자는 ·나 띄어쓰기로 치므로 공백·가운뎃점을 모두 지운다.
+const lawNz = s => (s || '').toLowerCase().replace(/[\s·ㆍ・]+/g, '');
+// 뉴스·일상에서 쓰는 별칭도 법령 이름 쪽 검색어로 친다(법제처 약칭에 없는 것 포함). 시행령·시행규칙은 본 법의 별칭을 따른다.
+const LAW_NICKNAMES = {
+  '노동조합 및 노동관계조정법': '노조법 노동조합법 노란봉투법',
+  '중대재해 처벌 등에 관한 법률': '중처법 중대재해법',
+  '금융소비자 보호에 관한 법률': '금소법',
+  '금융회사의 지배구조에 관한 법률': '금융사지배구조법 지배구조법',
+  '신용정보의 이용 및 보호에 관한 법률': '신용정보법',
+  '대ㆍ중소기업 상생협력 촉진에 관한 법률': '상생협력법 상생법',
+  '식품 등의 표시ㆍ광고에 관한 법률': '식품표시광고법',
+  '독점규제 및 공정거래에 관한 법률': '공정거래법 공정법',
+  '대규모유통업에서의 거래 공정화에 관한 법률': '대규모유통업법 유통업법',
+  '표시ㆍ광고의 공정화에 관한 법률': '표시광고법',
+  '자본시장과 금융투자업에 관한 법률': '자본시장법 자통법',
+};
+const lawNickKeyed = Object.fromEntries(Object.entries(LAW_NICKNAMES).map(([k, v]) => [lawNz(k), v]));
+function lawNameHay(name, abbr) {
+  const nick = lawNickKeyed[lawNz((name || '').replace(/\s*시행(령|규칙)$/, ''))] || '';
+  return lawNz(`${name} ${abbr || ''} ${nick}`);
+}
 function lawDocNz(doc) {
-  if (!doc._nz) doc._nz = (doc.a || []).map(([, title, text]) => [lawNz(title), lawNz(text)]);
+  // 조문 번호도 제목 쪽에 넣어 "공정거래법 제40조"로 찾을 수 있게 한다.
+  if (!doc._nz) doc._nz = (doc.a || []).map(([no, title, text]) => [lawNz(`${no} ${title}`), lawNz(text)]);
   return doc._nz;
 }
 let lawSearchScope = null;  // 고른 부처·법의 법령·행정규칙 이름 집합(null이면 전체)
@@ -4672,7 +4693,7 @@ function lawSearch(words, kind) {
     if (lawSearchScope && !lawSearchScope.has(doc.name)) return;
     const docKind = doc.t === 'rule' ? '행정규칙' : lawKindLabel(doc.name, doc.kind);
     if (kind !== '전체' && !lawListKindMatches({ type: doc.t, kind: docKind }, kind)) return;
-    const nameHay = lawNz(`${doc.name} ${doc.abbr || ''}`);
+    const nameHay = lawNameHay(doc.name, doc.abbr);
     const nz = lawDocNz(doc);
     (doc.a || []).forEach(([no, title, text], i) => {
       const [t, b] = nz[i];
@@ -4693,26 +4714,28 @@ function lawSearch(words, kind) {
 function lawSearchDocNames(words) {
   const names = new Set();
   (LAW_TEXTS || []).forEach(doc => {
-    const nameHay = lawNz(`${doc.name} ${doc.abbr || ''}`);
+    const nameHay = lawNameHay(doc.name, doc.abbr);
     if (lawDocNz(doc).some(([t, b]) => words.every(w => t.includes(w) || b.includes(w) || nameHay.includes(w))))
       names.add(doc.name);
   });
   return names;
 }
 function lawSnippet(text, words, size = 150) {
-  // 단어의 글자 사이에 공백이 있어도 걸리게 글자마다 \s*를 끼운 패턴으로 찾는다.
-  const pats = [...words].sort((a, b) => b.length - a.length).map(w =>
-    [...w.replace(/\s+/g, '')].map(c => escHtml(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
-  const rawPats = [...words].map(w =>
-    [...w.replace(/\s+/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'));
-  const poss = rawPats.map(p => text.search(new RegExp(p, 'i'))).filter(i => i >= 0);
-  const pos = Math.min(...poss, text.length);
+  // 단어의 글자 사이에 공백이 있어도 걸리게 글자마다 \s*를 끼운 패턴으로 찾는다. 띄어 쓴 단어를 이어 붙인
+  // 말("가격 재결정" -> 가격재결정)이 본문에 그대로 있으면 그 자리를 먼저 보여 주고 한 덩어리로 표시한다.
+  const esc = c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const build = (ws, enc) => ws.map(w => [...w.replace(/[\s·ㆍ・]+/g, '')].map(c => esc(enc ? escHtml(c) : c)).join('[\\s·ㆍ・]*'));
+  const phrase = words.length > 1 ? [words.join('')] : [];
+  const cand = [...phrase, ...words];
+  const raw = build(cand, false);
+  const phrasePos = phrase.length ? text.search(new RegExp(raw[0], 'i')) : -1;
+  const pos = phrasePos >= 0 ? phrasePos
+    : Math.min(...raw.slice(phrase.length).map(p => text.search(new RegExp(p, 'i'))).filter(i => i >= 0), text.length);
   const start = Math.max(0, pos - 40);
-  let s = escHtml((start ? '…' : '') + text.slice(start, start + size) + (start + size < text.length ? '…' : ''));
-  pats.forEach(p => {
-    s = s.replace(new RegExp(p, 'gi'), m => `<mark class="ins">${m}</mark>`);
-  });
-  return s;
+  const s = escHtml((start ? '…' : '') + text.slice(start, start + size) + (start + size < text.length ? '…' : ''));
+  // 한 번에 바꿔야 이미 표시한 자리 안을 또 표시하지 않는다(긴 말 먼저).
+  const alt = build(cand, true).sort((a, b) => b.length - a.length).join('|');
+  return s.replace(new RegExp(alt, 'gi'), m => `<mark class="ins">${m}</mark>`);
 }
 function lawHitLink(h) {
   if (h.doc.t === 'rule') return ruleLink(h.doc.name);
@@ -4821,8 +4844,9 @@ function renderLawListPanel() {
   const qWords = lawSearchWords(q);
   const cardMatches = g => {
     if (!qWords.length) return true;
-    const hay = [g.name, g.abbr, ...(g.rows || []).flatMap(r => [r.summary, r.detail]), g.rule && g.rule.reason]
-      .map(t => (t || '').toLowerCase()).join(' ');
+    // 개정 요약·상세는 길어서 공백을 지운 글을 행마다 한 번만 만들어 둔다.
+    const hay = lawNameHay(g.name, g.abbr) + ' ' + (g.rows || []).map(r => r._nz || (r._nz = lawNz(`${r.summary || ''} ${r.detail || ''}`))).join(' ')
+      + ' ' + lawNz(g.rule && g.rule.reason);
     return qWords.every(w => hay.includes(w));
   };
   // 부처 -> 법 -> 종류 순으로 좁힌다. 건수는 각 줄이 그 위 줄까지 고른 범위 안에서 센 법령·행정규칙 수.
