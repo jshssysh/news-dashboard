@@ -130,6 +130,83 @@ FINANCE_GROUPS = [("하나", "하나금융"), ("신한", "신한금융"), ("KB|�
                   ("농협|NH", "농협금융"), ("BNK", "BNK금융"), ("iM|DGB", "iM금융"), ("JB", "JB금융")]
 
 
+# 칼럼·연재·인물 소개 점수 상한(2026-12-07). 채점 규칙은 "일반 칼럼·인물 소개는 5점 이하"인데 Gemini가 지키지 않는다.
+# 12/07 오늘 주요 내용 1위(10점)가 '[이용약관] 8장. 정거장은…'이라는 연재 칼럼이었다 - 네이버 발췌에 배민·쿠팡이츠
+# 과징금 얘기가 있어 그 발췌만 보고 10점을 줬다. 사설·칼럼은 우리 주제를 다루는 경우가 있어 지우지 않고 6점으로만 누른다.
+COLUMN_CAPS = [
+    (re.compile(r"^\s*\[[^\]]+\]\s*제?\d+\s*(장|화|회|편|부)\b"), 4),      # 연재 에세이·소설
+    (re.compile(r"^\s*\[(Who\s?Is\s?\??|프로필)"), 5),                      # 인물 소개
+    (re.compile(r"^\s*[\[\(](사설|칼럼|데스크\s?(칼럼|시각|벼리)?|기자수첩|기자의\s?눈|기고|시평|논단|오피니언|독자|시론|특별기고)[\]\)]"
+                r"|^\s*\[[가-힣\s]{1,8}의\s[가-힣\s]{1,12}\]"), 6),            # 사설·칼럼·기고
+]
+SINGLETON_MIN_SCORE = 7
+SINGLETON_MIN_OVERLAP = 0.10
+
+
+def column_cap(title, category):
+    if category == "인사":
+        return None
+    t = str(title or "")
+    for pat, cap in COLUMN_CAPS:
+        if pat.search(t):
+            return cap
+    return None
+
+
+def _bigrams(text):
+    t = re.sub(r"[^가-힣A-Za-z0-9]", "", str(text or ""))
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def cap_unmatched_singletons(df):
+    """기사가 하나뿐인 이슈의 7점 이상 기사 중 제목이 이슈 이름·요약과 거의 안 겹치면 6점으로 누른다.
+    네이버 발췌(검색어 근처 몇 줄)에 우리 주제가 한 줄 나올 뿐 기사 본문은 딴 이야기인 경우(정치 칼럼에 쿠팡 제재 한 줄,
+    브리핑·기업기상도 모음)가 이렇게 걸러진다. 11/20 이후 단독 8점 이상 211건 중 42건이 겹침 0.10 미만이었다.
+    기사가 더 붙는 이슈는 건드리지 않는다. 지우지는 않고 6점으로만 눌러 화면에는 남긴다."""
+    if df.empty:
+        return df
+    counts = df['대표이슈'].map(df['대표이슈'].value_counts())
+    mask = ((df['중요도'] >= SINGLETON_MIN_SCORE) & (counts == 1) & df['대표이슈'].notna()
+            & (df['분야'] != '인사') & (df['논조'] != '판단 실패'))
+    if not mask.any():
+        return df
+    df = df.copy()
+    summaries = df['AI요약'] if 'AI요약' in df.columns else pd.Series('', index=df.index)
+    for idx in df.index[mask]:
+        tb = _bigrams(df.at[idx, '제목'])
+        if not tb:
+            continue
+        ref = _bigrams(f"{df.at[idx, '대표이슈']} {summaries.at[idx]}")
+        if len(tb & ref) / len(tb) < SINGLETON_MIN_OVERLAP:
+            df.at[idx, '중요도'] = 6
+    return df
+
+
+def tidy_personnel_issue_names(df):
+    """인사가 아닌 분야로 옮긴 기사의 이슈 이름이 "○○○ 인사"면(인사 분류가 붙여 준 인물 이름) 알아볼 수 있는 이름으로 바꾼다.
+    Gemini가 지은 화면 이름이 있으면 그 이름에서 '인사 및'만 빼고, 없으면 대표 기사 제목 앞부분을 쓴다."""
+    if df.empty:
+        return df
+    pat = re.compile(r"^(.+?)\s*인사$")
+    todo = df[(df['분야'] != '인사') & df['대표이슈'].astype(str).str.match(pat)]
+    if todo.empty:
+        return df
+    df = df.copy()
+    names = load_issue_display_names()
+    for issue, g in todo.groupby('대표이슈'):
+        disp = names.get(issue)
+        if disp:
+            new = re.sub(r"\s*인사\s*및\s*", " ", disp).strip() if '인사' in disp else disp
+        else:
+            top = g.sort_values('중요도', ascending=False).iloc[0]['제목']
+            t = re.sub(r"^\s*[\[\(][^\]\)]*[\]\)]\s*", "", str(top))
+            t = re.split(r"…|\.\.\.| - ", t)[0].strip()
+            new = t[:24].rstrip() + ("…" if len(t) > 24 else "")
+        if new and new != issue:
+            df.loc[g.index, '대표이슈'] = new
+    return df
+
+
 def reclassify_personnel(title, summary, issue):
     """분야가 '인사'인 기사 하나를 보고 인사로 둘 만하면 None, 아니면 (새 분야, 점수 하한, 새 이슈명)."""
     t, sm = str(title or ""), str(summary or "")
@@ -185,6 +262,9 @@ def load_data():
     capped = [min(v, cap) if cap is not None else v for v, cap in zip(df['중요도'], caps)]
     df['중요도'] = capped
     df = apply_personnel_cleanup(df)
+    df = tidy_personnel_issue_names(df)
+    ccaps = [column_cap(t, c) for t, c in zip(df['제목'], df['분야'])]
+    df['중요도'] = [min(v, cap) if cap is not None else v for v, cap in zip(df['중요도'], ccaps)]
     df['pub_dt'] = pd.to_datetime(df['발행일시'], format='%Y-%m-%d %H:%M', errors='coerce') if '발행일시' in df.columns else pd.NaT
     df = df[~df['분야'].isin(HIDDEN_CATEGORIES)]
     # "미분석"은 skip_ai 개발/테스트 실행이 남긴 더미 데이터라 대시보드에 절대 노출하지 않는다
@@ -195,6 +275,7 @@ def load_data():
     df = df[df['dt'] >= cutoff]
 
     df = apply_issue_merge_rules(df)
+    df = cap_unmatched_singletons(df)
 
     issue_max = df.groupby('대표이슈')['중요도'].transform('max')
     exempt = (df['분야'] == '인사') | (df['논조'] == '판단 실패') | df['대표이슈'].isna()
