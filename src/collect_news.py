@@ -2164,10 +2164,23 @@ def load_news_score_overrides():
     return out
 
 
+def load_news_summary_overrides():
+    """{기사링크: 요약}. 조치 "요약"인 줄의 새이슈 칸에 카드 요약 문장을 적는다(2026-12-10, Gemini가 발췌문을 섞어
+    틀리게 쓴 요약을 손으로 바로잡으려고). 요약에 쉼표가 있으면 따옴표로 감싼다."""
+    if not os.path.exists(NEWS_OVERRIDES_PATH):
+        return {}
+    try:
+        odf = pd.read_csv(NEWS_OVERRIDES_PATH, encoding="utf-8-sig", dtype=str).fillna("")
+    except Exception:
+        return {}
+    return {r["기사링크"]: r["새이슈"].strip() for _, r in odf.iterrows() if r["조치"] == "요약" and r["새이슈"].strip()}
+
+
 def apply_news_overrides(df):
     relabel, delete = load_news_overrides()
     scores = load_news_score_overrides()
-    if not relabel and not delete and not scores:
+    summaries = load_news_summary_overrides()
+    if not relabel and not delete and not scores and not summaries:
         return df
     links = df["기사링크"].fillna("")
     removed = links.isin(delete)
@@ -2182,8 +2195,15 @@ def apply_news_overrides(df):
         df.loc[shit, "중요도"] = new_scores
     else:
         scored = 0
-    if removed.any() or changed.any() or scored:
-        print(f"[기사 정정] 삭제 {removed.sum()}건, 이슈명 변경 {changed.sum()}건, 중요도 변경 {scored}건 반영")
+    summarized = 0
+    if summaries and "AI요약" in df.columns:
+        sm = df["기사링크"].isin(summaries)
+        if sm.any():
+            new_sum = df.loc[sm, "기사링크"].map(summaries)
+            summarized = int((df.loc[sm, "AI요약"] != new_sum).sum())
+            df.loc[sm, "AI요약"] = new_sum
+    if removed.any() or changed.any() or scored or summarized:
+        print(f"[기사 정정] 삭제 {removed.sum()}건, 이슈명 변경 {changed.sum()}건, 중요도 변경 {scored}건, 요약 변경 {summarized}건 반영")
     return df
 
 
@@ -2503,6 +2523,112 @@ def update_issue_display_names(news_path=paths.NEWS_LIST):
         print(f"[이슈 표시 이름 - 예외, 이번엔 건너뜀] {e}")
 
 
+# 본문 앞부분 재확인(2026-12-10). Gemini는 기사 본문이 아니라 제목 + 네이버 발췌(검색어 근처 200자)만 본다.
+# 발췌가 기사의 배경 문단이면 제목과 섞어 엉뚱한 요약·높은 점수가 나온다 - 12/09 보람상조 가압류 판결 기사(서울고법이
+# 보람상조의 과도한 가압류 배상을 판결)가 발췌의 "2015년 공정위 시정명령 ... 공정위 승소 확정"과 섞여 "공정위가 승소"
+# 8점이 됐다. 최근 7일 8점 이상 966건 중 23%가 제목과 발췌가 거의 안 겹쳤다. 그런 기사 중 점수가 높은 것만
+# 기사 본문 앞 400자를 받아 같은 지시문으로 한 번 더 채점한다(하루 30건쯤, Gemini 호출 2회 안팎).
+# 본문은 저장하지 않는다. 본문을 못 받으면(18/60건은 문단 없음) 기존 결과를 그대로 둔다.
+BODY_RECHECK_MIN_SCORE = 8
+BODY_RECHECK_MAX_OVERLAP = 0.10
+BODY_RECHECK_MAX_PER_RUN = 40
+BODY_RECHECK_SKIP_WAITED = 300
+BODY_RECHECK_LOG_PATH = paths.BODY_RECHECK_LOG
+BODY_RECHECK_LOG_DAYS = 14
+BODY_RECHECK_LAST_RESULT = {"text": ""}
+
+
+def _title_excerpt_overlap(title, description):
+    def bg(t):
+        t = re.sub(r"[^가-힣A-Za-z0-9]", "", str(t or ""))
+        return {t[i:i + 2] for i in range(len(t) - 1)}
+    tb = bg(title)
+    return len(tb & bg(description)) / len(tb) if tb else 1.0
+
+
+def pick_body_recheck_candidates(analyzed_results, unique_for_api):
+    """[(norm_t)] 점수가 높고 제목과 발췌가 안 겹치는 기사, 점수 높은 순. 인사·분석 실패는 뺀다."""
+    out = []
+    for nt, res in analyzed_results.items():
+        score, _g, _s, sentiment, category = res
+        item = unique_for_api.get(nt)
+        if (not item or sentiment == "판단 실패" or score < BODY_RECHECK_MIN_SCORE or category == "인사"
+                or _title_excerpt_overlap(item["title"], item.get("description", "")) >= BODY_RECHECK_MAX_OVERLAP):
+            continue
+        out.append((score, nt))
+    out.sort(key=lambda x: -x[0])
+    return [nt for _, nt in out[:BODY_RECHECK_MAX_PER_RUN]]
+
+
+def recheck_with_body(analyzed_results, unique_for_api, companies_by_nt, fetch_leads=None):
+    """analyzed_results를 제자리에서 고친다. fetch_leads는 시험용으로 바꿔 끼울 수 있다."""
+    BODY_RECHECK_LAST_RESULT["text"] = ""
+    if SKIP_AI_ANALYSIS or not GEMINI_API_KEY:
+        return
+    cands = pick_body_recheck_candidates(analyzed_results, unique_for_api)
+    if not cands:
+        BODY_RECHECK_LAST_RESULT["text"] = "대상 없음"
+        return
+    if gemini_daily_exhausted() or GEMINI_OVERLOAD["waited"] >= BODY_RECHECK_SKIP_WAITED:
+        BODY_RECHECK_LAST_RESULT["text"] = f"대상 {len(cands)}건, Gemini 한도·장애로 건너뜀"
+        print(f"[본문 재확인] {BODY_RECHECK_LAST_RESULT['text']}")
+        return
+    if fetch_leads is None:
+        try:
+            from article_body import fetch_leads
+        except Exception as e:
+            print(f"[본문 재확인 - 본문 모듈을 못 읽어 건너뜀] {e}")
+            return
+    leads = fetch_leads([unique_for_api[nt]["link"] for nt in cands])
+    todo = [nt for nt in cands if leads.get(unique_for_api[nt]["link"], ("", ""))[0]]
+    items = []
+    for i, nt in enumerate(todo):
+        it = unique_for_api[nt].copy()
+        it["idx"] = i
+        it["description"] = leads[it["link"]][0]
+        items.append(it)
+    by_idx = {it["idx"]: it for it in items}
+    new = {}
+    for start in range(0, len(items), 20):
+        if gemini_daily_exhausted():
+            break
+        for r_idx, score, g_title, summary, sentiment, category in analyze_batch_with_gemini(items[start:start + 20]):
+            it = by_idx.get(r_idx)
+            if it and sentiment != "판단 실패":
+                new[it["norm_t"]] = (score, g_title, summary, sentiment, category or it["category"])
+        time.sleep(4.5)
+    log, down, up = [], 0, 0
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+    for nt in cands:
+        item = unique_for_api[nt]
+        old = analyzed_results[nt]
+        reason = leads.get(item["link"], ("", ""))[1]
+        res = new.get(nt)
+        if res:
+            analyzed_results[nt] = res
+            if item["title"] in COMPANIES_BY_TITLE:
+                companies_by_nt[nt] = COMPANIES_BY_TITLE[item["title"]]
+            down += res[0] < old[0]
+            up += res[0] > old[0]
+        log.append((now, item["title"], item["link"], old[0], res[0] if res else "", old[2], res[2] if res else "",
+                    "다시 채점" if res else (reason or "다시 채점 실패")))
+    BODY_RECHECK_LAST_RESULT["text"] = (f"대상 {len(cands)}건, 본문 받음 {len(todo)}건, 다시 채점 {len(new)}건"
+                                        f"(점수 내림 {down}·오름 {up})")
+    print(f"[본문 재확인] {BODY_RECHECK_LAST_RESULT['text']}")
+    _save_body_recheck_log(log)
+
+
+def _save_body_recheck_log(log):
+    try:
+        new = pd.DataFrame(log, columns=["실행일시", "제목", "기사링크", "이전 점수", "새 점수", "이전 요약", "새 요약", "결과"])
+        if os.path.exists(BODY_RECHECK_LOG_PATH):
+            new = pd.concat([pd.read_csv(BODY_RECHECK_LOG_PATH, encoding="utf-8-sig"), new], ignore_index=True)
+        cutoff = (datetime.now(KST) - timedelta(days=BODY_RECHECK_LOG_DAYS)).strftime("%Y-%m-%d")
+        new[new["실행일시"].astype(str) >= cutoff].to_csv(BODY_RECHECK_LOG_PATH, index=False, encoding="utf-8-sig")
+    except Exception as e:
+        print(f"[본문 재확인 기록 예외 - 건너뜀] {e}")
+
+
 def main():
     today_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
     all_articles = []
@@ -2667,6 +2793,10 @@ def main():
             rest = [m for l in disputed for m in cluster_members[l] if m not in analyzed_results]
             print(f"[묶음 교차 확인] 대표와 표본의 판정이 다른 묶음 {len(disputed)}개 - 나머지 {len(rest)}건 개별 분석")
             analyze_norm_titles(rest)
+
+        # 점수가 높은데 제목과 발췌가 따로 노는 기사는 본문 앞부분으로 한 번 더 채점한다(아래 복사 전에 해야
+        # 같은 묶음의 나머지 기사도 고친 결과를 나눠 받는다)
+        recheck_with_body(analyzed_results, unique_for_api, companies_by_nt)
 
         # 유사 제목 그룹의 나머지(대표가 아닌) 기사들도 대표와 같은 분석 결과를 그대로 사용
         for nt, leader_nt in title_cluster_map.items():
