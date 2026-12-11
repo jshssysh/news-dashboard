@@ -25,7 +25,7 @@ h1 { font-size:1.2rem; margin:0 0 4px; }
 .chip small { opacity:.7; }
 .count { color:var(--muted); font-size:.82rem; margin:4px 0 6px; }
 .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
-table { border-collapse:collapse; width:100%; min-width:980px; }
+table { border-collapse:collapse; width:100%; min-width:1500px; }
 th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
 th { position:sticky; top:0; background:var(--card); cursor:pointer; white-space:nowrap; font-size:.82rem; user-select:none; }
 th.sorted::after { content:" ▲"; font-size:.7em; }
@@ -49,6 +49,7 @@ tr.detail td { background:var(--card); }
   <select id="fLaw"><option value="">법 전체</option></select>
   <select id="fStage"><option value="">단계 전체</option></select>
   <select id="fResult"><option value="">결과 전체</option></select>
+  <select id="fParty"><option value="">정당 전체</option></select>
   <select id="fCommittee"><option value="">위원회 전체</option></select>
   <input id="fQ" type="search" placeholder="법안명·발의자·제안이유에서 검색 (띄어쓰기 무시)">
 </div>
@@ -60,14 +61,24 @@ const DATA = __DATA_JSON__;
 const STAGE_RANK = { '입안 및 발의': 0, '상임위 심사': 1, '법사위 심사': 2, '본회의 의결': 3, '공포': 4 };
 const COLS = [
   { k: 'law', t: '법' }, { k: 'no', t: '의안번호', n: true }, { k: 'name', t: '법안명' },
-  { k: 'rep', t: '대표발의' }, { k: 'party', t: '정당' }, { k: 'date', t: '발의일' },
-  { k: 'committee', t: '소관위' }, { k: 'stageRank', t: '단계', n: true }, { k: 'result', t: '결과' }, { k: 'issues', t: '쟁점' },
+  { k: 'proposer', t: '발의자(공동발의)' }, { k: 'party', t: '정당' }, { k: 'date', t: '발의일' },
+  { k: 'committeeDt', t: '상임위 회부' }, { k: 'committeePresentDt', t: '상임위 상정' }, { k: 'committeeDoneDt', t: '상임위 처리' },
+  { k: 'lawDt', t: '법사위' }, { k: 'plenaryDt', t: '본회의' }, { k: 'announceDt', t: '공포' },
+  { k: 'committee', t: '소관위' }, { k: 'stageRank', t: '단계', n: true }, { k: 'result', t: '결과' },
+  { k: 'age', t: '경과일', n: true }, { k: 'issues', t: '쟁점' },
 ];
 const nz = s => String(s || '').toLowerCase().replace(/[\s·ㆍ・]+/g, '');
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// 발의일부터 (공포·폐기 등 끝난 건은 마지막 처리일, 진행 중이면 오늘)까지 며칠인지.
+function ageDays(b) {
+  if (!b.date) return 0;
+  const end = (b.result === '심사중' || !b.result) ? new Date() : new Date(b.announceDt || b.plenaryDt || b.lawDoneDt || b.committeeDoneDt || new Date());
+  return Math.max(0, Math.round((end - new Date(b.date)) / 86400000));
+}
 const rows = DATA.map(b => ({
   ...b, rep: (b.repProposer || '').replace(/\(.*$/, '') || (b.proposer || '').replace(/\(.*$/, ''),
-  party: ((b.proposer || '').match(/\(([^,)]+),/) || [])[1] || '', stageRank: STAGE_RANK[b.stage] ?? 0,
+  stageRank: STAGE_RANK[b.stage] ?? 0,
+  age: ageDays(b),
   hay: nz([b.name, b.proposer, b.reason, b.summary, b.no].join(' ')),
 }));
 let sortKey = 'date', sortDesc = true, issueSel = '';
@@ -76,11 +87,12 @@ fill('fLaw', rows.map(r => r.law));
 fill('fStage', rows.sort((a, b) => a.stageRank - b.stageRank).map(r => r.stage));
 fill('fResult', rows.map(r => r.result));
 fill('fCommittee', rows.map(r => r.committee));
+fill('fParty', rows.map(r => r.party));
 document.getElementById('head').innerHTML = COLS.map(c => `<th data-k="${c.k}">${c.t}</th>`).join('');
 function current() {
-  const f = { law: fLaw.value, stage: fStage.value, result: fResult.value, committee: fCommittee.value };
+  const f = { party: fParty.value, law: fLaw.value, stage: fStage.value, result: fResult.value, committee: fCommittee.value };
   const q = nz(fQ.value);
-  return rows.filter(r => (!f.law || r.law === f.law) && (!f.stage || r.stage === f.stage) && (!f.result || r.result === f.result)
+  return rows.filter(r => (!f.party || r.party === f.party) && (!f.law || r.law === f.law) && (!f.stage || r.stage === f.stage) && (!f.result || r.result === f.result)
     && (!f.committee || r.committee === f.committee) && (!issueSel || (r.issues || []).includes(issueSel)) && (!q || r.hay.includes(q)));
 }
 function cmp(a, b) {
@@ -97,8 +109,11 @@ function render() {
   document.getElementById('body').innerHTML = list.map((r, i) => `<tr class="row" data-i="${i}">
     <td><span class="law">${esc(r.law)}</span></td><td>${esc(r.no)}</td>
     <td class="name"><a href="https://likms.assembly.go.kr/bill/billDetail.do?billId=${encodeURIComponent(r.id)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(r.name)}</a></td>
-    <td>${esc(r.rep)}</td><td>${esc(r.party)}</td><td>${esc(r.date)}</td><td>${esc(r.committee)}</td>
-    <td>${esc(r.stage)}</td><td>${esc(r.result)}</td><td>${(r.issues || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="none">-</span>'}</td></tr>
+    <td title="${esc(r.proposer)}">${esc(r.proposerShort || r.proposer)}</td><td>${esc(r.party)}</td><td>${esc(r.date)}</td>
+    <td>${esc(r.committeeDt)}</td><td>${esc(r.committeePresentDt)}</td><td>${esc(r.committeeDoneDt)}${r.committeeResult ? `<br><small>${esc(r.committeeResult)}</small>` : ''}</td>
+    <td>${esc(r.lawDt)}${r.lawResult ? `<br><small>${esc(r.lawResult)}</small>` : ''}</td><td>${esc(r.plenaryDt)}${r.plenaryResult ? `<br><small>${esc(r.plenaryResult)}</small>` : ''}</td><td>${esc(r.announceDt)}</td>
+    <td>${esc(r.committee)}</td>
+    <td>${esc(r.stage)}</td><td>${esc(r.result)}</td><td>${r.age.toLocaleString('ko-KR')}일</td><td>${(r.issues || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="none">-</span>'}</td></tr>
     <tr class="detail" style="display:none"><td colspan="${COLS.length}">${r.reason ? `<div class="reason">${esc(r.reason)}</div>` : (r.summary ? `<div class="reason">${esc(r.summary)}<br><span class="none">(제안이유 원문은 아직 수집 전입니다 - 위 AI 요약만 있습니다)</span></div>` : '<span class="none">제안이유 원문이 아직 수집되지 않았습니다. 법안명을 눌러 의안정보시스템에서 확인하세요.</span>')}
     ${r.altBillName ? `<div class="none">대안 반영: ${esc(r.altBillName)}</div>` : ''}</td></tr>`).join('');
   document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => { const d = tr.nextElementSibling; d.style.display = d.style.display === 'none' ? '' : 'none'; }));
@@ -119,7 +134,7 @@ function renderStats() {
 }
 document.getElementById('head').addEventListener('click', e => { const th = e.target.closest('th'); if (!th) return;
   if (sortKey === th.dataset.k) sortDesc = !sortDesc; else { sortKey = th.dataset.k; sortDesc = false; } render(); });
-['fLaw', 'fStage', 'fResult', 'fCommittee'].forEach(id => document.getElementById(id).addEventListener('change', render));
+['fLaw', 'fStage', 'fResult', 'fCommittee', 'fParty'].forEach(id => document.getElementById(id).addEventListener('change', render));
 document.getElementById('fQ').addEventListener('input', render);
 renderStats(); renderIssues(); render();
 </script>

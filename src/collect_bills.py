@@ -1033,6 +1033,7 @@ def main():
             "처리단계": stage,
             "처리결과": raw_result if raw_result else "심사중",
             "상임위회부일": row.get("COMMITTEE_DT") or row.get("CMT_PRESENT_DT") or "",
+            "상임위상정일": row.get("CMT_PRESENT_DT", ""),  # 위원회 안건 상정일(회부일과 따로, 2026-12-11)
             "상임위처리일": row.get("CMT_PROC_DT", ""),
             "상임위결과": row.get("CMT_PROC_RESULT_CD", ""),
             "법사위회부일": row.get("LAW_PRESENT_DT", ""),

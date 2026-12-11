@@ -644,6 +644,15 @@ def build_focus_bills_page(bills, now_kst):
         except Exception:
             texts = {}
     prefixes = ("상법 ", "자본시장과 금융투자업에 관한 법률")
+    # 대표발의자 여럿("신장식ㆍ김남근ㆍ한창민")이라 제안자 문구에 정당이 없는 건은 의원 명단에서 첫 사람의 정당을 쓴다.
+    party_by_name = {}
+    try:
+        mdf = pd.read_csv(paths.MEMBER_LIST)
+        for nm, pt in zip(mdf["이름"], mdf["정당"]):
+            if isinstance(nm, str) and isinstance(pt, str):
+                party_by_name.setdefault(nm, pt)
+    except Exception:
+        pass
     rows = []
     for b in bills:
         if not (b.get("name", "").startswith(prefixes)):
@@ -652,8 +661,17 @@ def build_focus_bills_page(bills, now_kst):
         rows.append({
             "law": bill_issues.law_of(b["name"]), "id": b.get("id", ""), "no": b.get("no", ""), "name": b["name"],
             "proposer": b.get("proposer", ""), "repProposer": b.get("repProposer", ""),
+            "proposerShort": re.sub(r"\((?:[^()]|\([^()]*\))*\)", "", b.get("proposer", "")),
+            "party": re.sub(r"\(前.*$", "", (re.search(r"\(([^,)]+(?:\(前[^)]*\))?)", b.get("proposer", "")) or [None, ""])[1])
+                     or party_by_name.get((b.get("repProposer", "") or "").split(",")[0].strip(), "")
+                     or ("위원회안" if "위원장" in b.get("proposer", "") else ""),
             "date": b.get("proposeDate") or "", "committee": b.get("committee") or "",
             "stage": b.get("stage", ""), "result": b.get("result", ""),
+            "committeeDt": b.get("committeeDt") or "", "committeePresentDt": b.get("committeePresentDt") or "",
+            "committeeDoneDt": b.get("committeeDoneDt") or "", "committeeResult": b.get("committeeResult") or "",
+            "lawDt": b.get("lawDt") or "", "lawDoneDt": b.get("lawDoneDt") or "", "lawResult": b.get("lawResult") or "",
+            "plenaryDt": b.get("plenaryDt") or "", "plenaryResult": b.get("plenaryResult") or "",
+            "announceDt": b.get("announceDt") or "",
             "summary": b.get("summary") or "", "reason": reason, "altBillName": b.get("altBillName", ""),
             "issues": bill_issues.classify_issues(b["name"], reason or b.get("summary") or ""),
         })
@@ -827,6 +845,7 @@ def load_bills():
             "status": nz(row.get("처리상태"), ""),
             "stage": nz(row.get("처리단계"), ""),
             "result": nz(row.get("처리결과"), ""),
+            "committeePresentDt": _opt_str(row.get("상임위상정일")),
             "committeeDt": None if pd.isna(row.get("상임위회부일")) or not str(row.get("상임위회부일")).strip() else str(row.get("상임위회부일")),
             "committeeDoneDt": None if pd.isna(row.get("상임위처리일")) or not str(row.get("상임위처리일")).strip() else str(row.get("상임위처리일")),
             "committeeResult": None if pd.isna(row.get("상임위결과")) or not str(row.get("상임위결과")).strip() else str(row.get("상임위결과")),
