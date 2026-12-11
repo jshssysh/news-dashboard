@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
+import bill_issues
 import paths  # 저장소 안 파일 경로(paths.py)
 
 KST = timezone(timedelta(hours=9))
@@ -44,6 +45,8 @@ DISPLAY_MIN_ISSUE_SCORE = 6
 
 OUT_DIR = paths.DOCS_DIR
 OUT_PATH = os.path.join(OUT_DIR, "index.html")
+FOCUS_PAGE_PATH = os.path.join(OUT_DIR, "focus_bills.html")
+FOCUS_PAGE_TEMPLATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "focus_bills_template.html")
 NEWS_JSON_PATH = os.path.join(OUT_DIR, "news.json")
 BILLS_JSON_PATH = os.path.join(OUT_DIR, "bills.json")
 MEMBERS_JSON_PATH = os.path.join(OUT_DIR, "members.json")
@@ -628,6 +631,39 @@ def build_pending_laws(bills, covered_keys):
         })
     out.sort(key=lambda x: -x["news"])
     return out
+
+
+def build_focus_bills_page(bills, now_kst):
+    """상법·자본시장법 법안만 모아 정렬 가능한 표로 만든다(docs/focus_bills.html, 2026-12-11 사용자 요청).
+    제안이유 원문은 collect_bills.py가 data/bills/bill_texts.csv에 쌓아 둔다(없으면 AI 요약만 보인다)."""
+    texts = {}
+    if os.path.exists(paths.BILL_TEXTS):
+        try:
+            tdf = pd.read_csv(paths.BILL_TEXTS)
+            texts = {bid: t for bid, t in zip(tdf["의안ID"], tdf["제안이유"]) if isinstance(t, str) and t.strip()}
+        except Exception:
+            texts = {}
+    prefixes = ("상법 ", "자본시장과 금융투자업에 관한 법률")
+    rows = []
+    for b in bills:
+        if not (b.get("name", "").startswith(prefixes)):
+            continue
+        reason = texts.get(b.get("id", ""), "")
+        rows.append({
+            "law": bill_issues.law_of(b["name"]), "id": b.get("id", ""), "no": b.get("no", ""), "name": b["name"],
+            "proposer": b.get("proposer", ""), "repProposer": b.get("repProposer", ""),
+            "date": b.get("proposeDate") or "", "committee": b.get("committee") or "",
+            "stage": b.get("stage", ""), "result": b.get("result", ""),
+            "summary": b.get("summary") or "", "reason": reason, "altBillName": b.get("altBillName", ""),
+            "issues": bill_issues.classify_issues(b["name"], reason or b.get("summary") or ""),
+        })
+    with open(FOCUS_PAGE_TEMPLATE_PATH, "r", encoding="utf-8") as f:
+        page = f.read()
+    data_json = json.dumps(rows, ensure_ascii=False).replace("</", "<\\/")
+    page = page.replace("__DATA_JSON__", data_json).replace("__GENERATED_AT__", now_kst)
+    with open(FOCUS_PAGE_PATH, "w", encoding="utf-8") as f:
+        f.write(page)
+    return len(rows), sum(1 for r in rows if r["reason"])
 
 
 def load_law_texts():
@@ -1239,6 +1275,7 @@ def build():
     html = html.replace("__BILL_DATE_STATS_JSON__", date_stats_json.replace("</", "<\\/"))
     html = html.replace("__BILL_STATS_JSON__", stats_json.replace("</", "<\\/"))
     html = html.replace("__GENERATED_AT__", now_kst)
+    focus_total, focus_with_text = build_focus_bills_page(bills, now_kst)
 
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(OUT_PATH, "w", encoding="utf-8") as f:
@@ -1266,6 +1303,7 @@ def build():
     print(
         f"[정적 대시보드 생성 완료]\n"
         f"  {OUT_PATH:<20} {html_kb:8.0f}KB (인사 {len(personnel)}명)\n"
+        f"  {FOCUS_PAGE_PATH:<20} 상법·자본시장법 법안 {focus_total}건 (제안이유 원문 {focus_with_text}건)\n"
         f"  {NEWS_JSON_PATH:<20} {news_bytes/1024:8.0f}KB (최근 {RECENT_DAYS_WINDOW}일 {len(news_rows)}건)\n"
         f"  {BILLS_JSON_PATH:<20} {bills_bytes/1024:8.0f}KB (법안 {len(bills)}건)\n"
         f"  {MEMBERS_JSON_PATH:<20} {members_bytes/1024:8.0f}KB (의원 {len(members)}명)\n"

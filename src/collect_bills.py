@@ -57,6 +57,11 @@ KST = timezone(timedelta(hours=9))
 BILL_KEYWORDS_PATH = paths.BILL_KEYWORDS
 BILL_VETOED_PATH = paths.BILL_VETOED
 BILL_LIST_PATH = paths.BILL_LIST
+BILL_TEXTS_PATH = paths.BILL_TEXTS
+# 상법·자본시장법 개정안은 22대 전 기간 제안이유 원문을 모아 둔다(2026-12-11 사용자 요청: 입법 내용 전체를 표로 정렬해 보기).
+# 나머지 법안은 용량·Gemini 한도 때문에 최근 RECENT_DAYS_FOR_SUMMARY일 발의분만 한 줄 요약한다.
+FOCUS_LAW_PREFIXES = ("상법 ", "자본시장과 금융투자업에 관한 법률")
+FOCUS_TEXT_LIMIT = 6000
 BILL_STATUS_LOG_PATH = paths.BILL_STATUS_LOG
 BILL_STATUS_LOG_COLUMNS = ["감지일시", "구분", "의안ID", "의안번호", "법안명", "소관위원회", "이전상태", "새상태"]
 MEMBER_LIST_PATH = paths.MEMBER_LIST
@@ -840,7 +845,23 @@ def load_previous_summaries():
         return {}
 
 
-def fetch_bill_proposal_text(bill_id):
+def is_focus_bill(name):
+    return (name or "").startswith(FOCUS_LAW_PREFIXES)
+
+
+def load_bill_texts():
+    """{의안ID: 제안이유 원문} - 제안이유는 안 바뀌므로 한 번 받은 것은 다시 받지 않는다."""
+    if not os.path.exists(BILL_TEXTS_PATH):
+        return {}
+    try:
+        df = pd.read_csv(BILL_TEXTS_PATH)
+        return {bid: t for bid, t in zip(df["의안ID"], df["제안이유"]) if isinstance(t, str) and t.strip()}
+    except Exception as e:
+        print(f"[이전 bill_texts.csv 로드 실패] {e}")
+        return {}
+
+
+def fetch_bill_proposal_text(bill_id, limit=1500):
     """billSummary.do 팝업 페이지에서 '제안이유 및 주요내용' 뒤 텍스트를 긁어온다.
     정확한 HTML 구조를 문서로 확인할 수 없어서, 태그 대신 페이지 전체 텍스트에서
     표제 문구를 찾아 그 뒤를 잘라내는 방식으로 - 구조가 조금 달라져도 잘 버틴다."""
@@ -852,10 +873,37 @@ def fetch_bill_proposal_text(bill_id):
             idx = full_text.find(marker)
             if idx != -1:
                 remainder = full_text[idx + len(marker):].strip()
-                return re.sub(r"\n{2,}", "\n", remainder)[:1500]
+                return re.sub(r"\n{2,}", "\n", remainder)[:limit]
     except Exception as e:
         print(f"[제안이유 스크래핑 예외] {bill_id}: {e}")
     return ""
+
+
+def collect_focus_bill_texts(bills):
+    """상법·자본시장법 법안의 제안이유 원문을 받아 bill_texts.csv에 쌓고 {의안ID: 원문}을 돌려준다.
+    사이트가 안 열리면(연달아 5번 실패) 이번엔 멈추고 다음 실행에서 이어서 받는다."""
+    texts = load_bill_texts()
+    todo = [b for b in bills if is_focus_bill(b["법안명"]) and not texts.get(b["의안ID"])]
+    print(f"[제안이유 원문] 상법·자본시장법 {sum(1 for b in bills if is_focus_bill(b['법안명']))}건 중 새로 받을 것 {len(todo)}건")
+    fails = 0
+    got = 0
+    for b in todo:
+        text = fetch_bill_proposal_text(b["의안ID"], FOCUS_TEXT_LIMIT)
+        if text:
+            texts[b["의안ID"]] = text
+            got += 1
+            fails = 0
+        else:
+            fails += 1
+            if fails >= 5:
+                print("[제안이유 원문] 연달아 5건 실패 - 이번엔 여기서 멈춥니다(다음 실행에서 이어서)")
+                break
+        time.sleep(0.3)
+    if got:
+        pd.DataFrame([{"의안ID": k, "제안이유": v} for k, v in texts.items()]).to_csv(
+            BILL_TEXTS_PATH, index=False, encoding="utf-8-sig")
+        print(f"[제안이유 원문] {got}건 새로 저장 -> {BILL_TEXTS_PATH}")
+    return texts
 
 
 def summarize_bills_with_gemini(items):
@@ -1019,18 +1067,21 @@ def main():
 
     # 전체 법안이 수만 건이라 전부 요약하면 무료 한도를 넘기므로, 최근 발의된 것 중
     # 아직 요약이 없는 법안만 대상으로 한다. 오래된 대기 법안은 요약 없이 남는다.
+    focus_texts = collect_focus_bill_texts(bills)
     to_summarize = [
         b for b in bills
-        if not b["AI요약"] and b["제안일"] and b["제안일"] >= summary_cutoff
+        if not b["AI요약"] and ((b["제안일"] and b["제안일"] >= summary_cutoff) or focus_texts.get(b["의안ID"]))
     ]
     print(f"[법안 요약] 최근 {RECENT_DAYS_FOR_SUMMARY}일 이내 신규/미요약 {len(to_summarize)}건 "
           f"(전체 {len(bills)}건 중 기존 요약 재사용 {sum(1 for b in bills if b['AI요약'])}건)")
     summarize_items = []
     for i, b in enumerate(to_summarize):
-        text = fetch_bill_proposal_text(b["의안ID"])
+        text = (focus_texts.get(b["의안ID"]) or "")[:1500]
+        if not text:
+            text = fetch_bill_proposal_text(b["의안ID"])
+            time.sleep(0.3)
         if text:
             summarize_items.append({"idx": i, "name": b["법안명"], "text": text})
-        time.sleep(0.3)
     summary_map = summarize_bills_with_gemini(summarize_items)
     for it in summarize_items:
         to_summarize[it["idx"]]["AI요약"] = summary_map.get(it["idx"], "")

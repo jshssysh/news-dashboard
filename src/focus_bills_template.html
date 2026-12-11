@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상법·자본시장법 법안</title>
+<style>
+:root { --bg:#fff; --fg:#1a1d21; --muted:#6b7280; --card:#f6f7f9; --line:#dfe3e8; --accent:#2f5bd1; --chip:#e8eefc; --chipfg:#244a9f; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12141a; --fg:#e6e8ec; --muted:#9aa3b2; --card:#1b1f27; --line:#2d333d; --accent:#8fb0ff; --chip:#243055; --chipfg:#b8ccff; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,"Malgun Gothic",sans-serif; padding:16px; }
+h1 { font-size:1.2rem; margin:0 0 4px; }
+.sub { color:var(--muted); font-size:.82rem; margin-bottom:12px; }
+.sub a { color:var(--accent); }
+.stats { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+.stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; min-width:110px; }
+.stat b { font-size:1.15rem; display:block; }
+.stat span { color:var(--muted); font-size:.75rem; }
+.filters { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
+.filters select, .filters input { padding:6px 8px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; font:inherit; }
+.filters input { flex:1 1 220px; min-width:160px; }
+.issues { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 12px; }
+.chip { background:var(--chip); color:var(--chipfg); border-radius:999px; padding:2px 10px; font-size:.78rem; cursor:pointer; border:1px solid transparent; }
+.chip.on { border-color:var(--accent); font-weight:700; }
+.chip small { opacity:.7; }
+.count { color:var(--muted); font-size:.82rem; margin:4px 0 6px; }
+.wrap { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
+table { border-collapse:collapse; width:100%; min-width:980px; }
+th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+th { position:sticky; top:0; background:var(--card); cursor:pointer; white-space:nowrap; font-size:.82rem; user-select:none; }
+th.sorted::after { content:" ▲"; font-size:.7em; }
+th.sorted.desc::after { content:" ▼"; }
+tr.row { cursor:pointer; }
+tr.row:hover td { background:var(--card); }
+td.name { min-width:240px; font-weight:600; }
+td.name a { color:var(--accent); text-decoration:none; }
+.law { font-size:.74rem; padding:1px 7px; border-radius:4px; background:var(--card); border:1px solid var(--line); white-space:nowrap; }
+.tag { display:inline-block; background:var(--chip); color:var(--chipfg); border-radius:4px; padding:0 6px; margin:1px 2px 1px 0; font-size:.72rem; }
+tr.detail td { background:var(--card); }
+.reason { white-space:pre-wrap; font-size:.86rem; max-height:360px; overflow:auto; }
+.none { color:var(--muted); font-style:italic; }
+</style>
+</head>
+<body>
+<h1>상법·자본시장법 법안 (제22대 국회)</h1>
+<div class="sub">제목을 눌러 정렬하고, 행을 누르면 제안이유·주요내용이 펼쳐집니다. 국회 의안정보시스템 자료 기준 · 생성 __GENERATED_AT__ · <a href="index.html">대시보드로</a></div>
+<div class="stats" id="stats"></div>
+<div class="filters">
+  <select id="fLaw"><option value="">법 전체</option></select>
+  <select id="fStage"><option value="">단계 전체</option></select>
+  <select id="fResult"><option value="">결과 전체</option></select>
+  <select id="fCommittee"><option value="">위원회 전체</option></select>
+  <input id="fQ" type="search" placeholder="법안명·발의자·제안이유에서 검색 (띄어쓰기 무시)">
+</div>
+<div class="issues" id="issues"></div>
+<div class="count" id="count"></div>
+<div class="wrap"><table id="tbl"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
+<script>
+const DATA = __DATA_JSON__;
+const STAGE_RANK = { '입안 및 발의': 0, '상임위 심사': 1, '법사위 심사': 2, '본회의 의결': 3, '공포': 4 };
+const COLS = [
+  { k: 'law', t: '법' }, { k: 'no', t: '의안번호', n: true }, { k: 'name', t: '법안명' },
+  { k: 'rep', t: '대표발의' }, { k: 'party', t: '정당' }, { k: 'date', t: '발의일' },
+  { k: 'committee', t: '소관위' }, { k: 'stageRank', t: '단계', n: true }, { k: 'result', t: '결과' }, { k: 'issues', t: '쟁점' },
+];
+const nz = s => String(s || '').toLowerCase().replace(/[\s·ㆍ・]+/g, '');
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const rows = DATA.map(b => ({
+  ...b, rep: (b.repProposer || '').replace(/\(.*$/, '') || (b.proposer || '').replace(/\(.*$/, ''),
+  party: ((b.proposer || '').match(/\(([^,)]+),/) || [])[1] || '', stageRank: STAGE_RANK[b.stage] ?? 0,
+  hay: nz([b.name, b.proposer, b.reason, b.summary, b.no].join(' ')),
+}));
+let sortKey = 'date', sortDesc = true, issueSel = '';
+const fill = (id, vals) => { const el = document.getElementById(id); [...new Set(vals.filter(Boolean))].sort().forEach(v => el.add(new Option(v, v))); };
+fill('fLaw', rows.map(r => r.law));
+fill('fStage', rows.sort((a, b) => a.stageRank - b.stageRank).map(r => r.stage));
+fill('fResult', rows.map(r => r.result));
+fill('fCommittee', rows.map(r => r.committee));
+document.getElementById('head').innerHTML = COLS.map(c => `<th data-k="${c.k}">${c.t}</th>`).join('');
+function current() {
+  const f = { law: fLaw.value, stage: fStage.value, result: fResult.value, committee: fCommittee.value };
+  const q = nz(fQ.value);
+  return rows.filter(r => (!f.law || r.law === f.law) && (!f.stage || r.stage === f.stage) && (!f.result || r.result === f.result)
+    && (!f.committee || r.committee === f.committee) && (!issueSel || (r.issues || []).includes(issueSel)) && (!q || r.hay.includes(q)));
+}
+function cmp(a, b) {
+  const col = COLS.find(c => c.k === sortKey);
+  let x = a[sortKey], y = b[sortKey];
+  if (sortKey === 'issues') { x = (x || []).join(','); y = (y || []).join(','); }
+  if (col && col.n) { x = Number(x) || 0; y = Number(y) || 0; return x - y; }
+  return String(x || '').localeCompare(String(y || ''), 'ko');
+}
+function render() {
+  const list = current().sort((a, b) => (sortDesc ? -1 : 1) * cmp(a, b));
+  document.querySelectorAll('#head th').forEach(th => { th.classList.toggle('sorted', th.dataset.k === sortKey); th.classList.toggle('desc', th.dataset.k === sortKey && sortDesc); });
+  document.getElementById('count').textContent = `${list.length.toLocaleString('ko-KR')}건 (전체 ${rows.length.toLocaleString('ko-KR')}건)`;
+  document.getElementById('body').innerHTML = list.map((r, i) => `<tr class="row" data-i="${i}">
+    <td><span class="law">${esc(r.law)}</span></td><td>${esc(r.no)}</td>
+    <td class="name"><a href="https://likms.assembly.go.kr/bill/billDetail.do?billId=${encodeURIComponent(r.id)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(r.name)}</a></td>
+    <td>${esc(r.rep)}</td><td>${esc(r.party)}</td><td>${esc(r.date)}</td><td>${esc(r.committee)}</td>
+    <td>${esc(r.stage)}</td><td>${esc(r.result)}</td><td>${(r.issues || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="none">-</span>'}</td></tr>
+    <tr class="detail" style="display:none"><td colspan="${COLS.length}">${r.reason ? `<div class="reason">${esc(r.reason)}</div>` : (r.summary ? `<div class="reason">${esc(r.summary)}<br><span class="none">(제안이유 원문은 아직 수집 전입니다 - 위 AI 요약만 있습니다)</span></div>` : '<span class="none">제안이유 원문이 아직 수집되지 않았습니다. 법안명을 눌러 의안정보시스템에서 확인하세요.</span>')}
+    ${r.altBillName ? `<div class="none">대안 반영: ${esc(r.altBillName)}</div>` : ''}</td></tr>`).join('');
+  document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => { const d = tr.nextElementSibling; d.style.display = d.style.display === 'none' ? '' : 'none'; }));
+}
+function renderIssues() {
+  const cnt = {};
+  rows.forEach(r => (r.issues || []).forEach(t => cnt[t] = (cnt[t] || 0) + 1));
+  document.getElementById('issues').innerHTML = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([t, n]) =>
+    `<span class="chip${issueSel === t ? ' on' : ''}" data-t="${esc(t)}">${esc(t)} <small>${n}</small></span>`).join('')
+    || '<span class="none">쟁점 꼬리표는 제안이유 원문을 수집한 뒤에 붙습니다.</span>';
+  document.querySelectorAll('#issues .chip').forEach(c => c.addEventListener('click', () => { issueSel = issueSel === c.dataset.t ? '' : c.dataset.t; renderIssues(); render(); }));
+}
+function renderStats() {
+  const by = (fn) => rows.reduce((m, r) => (m[fn(r)] = (m[fn(r)] || 0) + 1, m), {});
+  const laws = by(r => r.law), results = by(r => r.result), withText = rows.filter(r => r.reason).length;
+  const tiles = [['전체', rows.length], ...Object.entries(laws), ['심사중', results['심사중'] || 0], ['공포', results['공포'] || 0], ['대안반영폐기', results['대안반영폐기'] || 0], ['제안이유 수집', `${withText}/${rows.length}`]];
+  document.getElementById('stats').innerHTML = tiles.map(([k, v]) => `<div class="stat"><b>${typeof v === 'number' ? v.toLocaleString('ko-KR') : v}</b><span>${esc(k)}</span></div>`).join('');
+}
+document.getElementById('head').addEventListener('click', e => { const th = e.target.closest('th'); if (!th) return;
+  if (sortKey === th.dataset.k) sortDesc = !sortDesc; else { sortKey = th.dataset.k; sortDesc = false; } render(); });
+['fLaw', 'fStage', 'fResult', 'fCommittee'].forEach(id => document.getElementById(id).addEventListener('change', render));
+document.getElementById('fQ').addEventListener('input', render);
+renderStats(); renderIssues(); render();
+</script>
+</body>
+</html>

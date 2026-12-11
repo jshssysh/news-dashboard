@@ -49,6 +49,7 @@ EMBED_CACHE = _p(".cache", "embeddings.json.gz")  # 커밋 안 함, Actions 캐�
 # 입법 (collect_bills.py)
 BILL_LIST = _p("data", "bills", "bill_list.csv")
 BILL_STATUS_LOG = _p("data", "bills", "bill_status_log.csv")
+BILL_TEXTS = _p("data", "bills", "bill_texts.csv")  # 상법·자본시장법 법안의 제안이유 원문(collect_bills.py)
 
 # 의원 (collect_bills.py가 의원 목록을, collect_member_news.py가 의원별 뉴스를 만든다)
 MEMBER_LIST = _p("data", "members", "member_list.csv")
