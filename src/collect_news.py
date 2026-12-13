@@ -2530,8 +2530,11 @@ def update_issue_display_names(news_path=paths.NEWS_LIST):
 # 기사 본문 앞 400자를 받아 같은 지시문으로 한 번 더 채점한다(하루 30건쯤, Gemini 호출 2회 안팎).
 # 본문은 저장하지 않는다. 본문을 못 받으면(18/60건은 문단 없음) 기존 결과를 그대로 둔다.
 BODY_RECHECK_MIN_SCORE = 8
-BODY_RECHECK_MAX_OVERLAP = 0.10
-BODY_RECHECK_MAX_PER_RUN = 40
+# 겹침 기준을 0.10에서 0.30으로 올림(2026-12-14): 12/11 OECD 보고서 기사는 제목-발췌 겹침이 0.24라 걸리지 않았다 -
+# "담합·제재·지난해" 같은 흔한 말이 같으면 겹침이 높게 나온다. 12/11~13 첫 사흘 25건 중 20건이 점수 내림이라 효과는 확인됐다.
+# 0.30이면 하루 약 60건(Gemini 호출 +3회, 본문 60쪽)이라 부담이 작다.
+BODY_RECHECK_MAX_OVERLAP = 0.30
+BODY_RECHECK_MAX_PER_RUN = 60
 BODY_RECHECK_SKIP_WAITED = 300
 BODY_RECHECK_LOG_PATH = paths.BODY_RECHECK_LOG
 BODY_RECHECK_LOG_DAYS = 14
@@ -2555,9 +2558,9 @@ def pick_body_recheck_candidates(analyzed_results, unique_for_api):
         if (not item or sentiment == "판단 실패" or score < BODY_RECHECK_MIN_SCORE or category == "인사"
                 or _title_excerpt_overlap(item["title"], item.get("description", "")) >= BODY_RECHECK_MAX_OVERLAP):
             continue
-        out.append((score, nt))
-    out.sort(key=lambda x: -x[0])
-    return [nt for _, nt in out[:BODY_RECHECK_MAX_PER_RUN]]
+        out.append((score, _title_excerpt_overlap(item["title"], item.get("description", "")), nt))
+    out.sort(key=lambda x: (-x[0], x[1]))  # 점수 높은 순, 같으면 제목-발췌가 더 안 겹치는 순
+    return [nt for _, _, nt in out[:BODY_RECHECK_MAX_PER_RUN]]
 
 
 def recheck_with_body(analyzed_results, unique_for_api, companies_by_nt, fetch_leads=None):
