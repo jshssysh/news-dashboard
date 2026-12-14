@@ -313,15 +313,20 @@ def save_xlsx(recs, logs, stats, path):
 
 
 def main():
+    global WEB_INTERVAL
     ap = argparse.ArgumentParser()
     ap.add_argument("--start-year", type=int, default=2018)
     ap.add_argument("--end-year", type=int, default=datetime.now(KST).year)
     ap.add_argument("--limit-queries", type=int, default=0)
+    ap.add_argument("--query-from", type=int, default=1, help="이 번호(1부터) 검색어부터 받는다. 막혀서 끊긴 뒤 이어 받을 때")
+    ap.add_argument("--web-interval", type=float, default=0.6, help="웹 검색 호출 간격(초)")
     ap.add_argument("--skip-api", action="store_true")
     ap.add_argument("--out-dir", default="out")
     a = ap.parse_args()
 
-    queries = QUERIES[: a.limit_queries] if a.limit_queries else QUERIES
+    WEB_INTERVAL = a.web_interval
+    queries = QUERIES[a.query_from - 1:]
+    queries = queries[: a.limit_queries] if a.limit_queries else queries
     today = datetime.now(KST).strftime("%Y.%m.%d")
     stats = {"web_calls": 0, "web_bad": 0, "web_no_more_url": 0, "web_blocked": False, "api_calls": 0}
     logs = []

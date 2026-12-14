@@ -17,6 +17,14 @@ on:
       limit_queries:
         description: "시험용 검색어 개수 (비우면 전체 14개)"
         required: false
+      query_from:
+        description: "이 번호 검색어부터 (막혀서 이어 받을 때, 기본 1)"
+        default: "1"
+        required: false
+      web_interval:
+        description: "웹 검색 호출 간격(초, 기본 0.6, 막히면 2 이상)"
+        default: "0.6"
+        required: false
 
 permissions:
   contents: read
@@ -51,11 +59,15 @@ jobs:
           IN_START: ${{ inputs.start_year }}
           IN_END: ${{ inputs.end_year }}
           IN_LIMIT: ${{ inputs.limit_queries }}
+          IN_FROM: ${{ inputs.query_from }}
+          IN_INTERVAL: ${{ inputs.web_interval }}
         run: |
           set -o pipefail
           ARGS=(--start-year "$IN_START" --out-dir out)
           if [ -n "$IN_END" ]; then ARGS+=(--end-year "$IN_END"); fi
           if [ -n "$IN_LIMIT" ]; then ARGS+=(--limit-queries "$IN_LIMIT"); fi
+          if [ -n "$IN_FROM" ]; then ARGS+=(--query-from "$IN_FROM"); fi
+          if [ -n "$IN_INTERVAL" ]; then ARGS+=(--web-interval "$IN_INTERVAL"); fi
           python collect_redevelopment_news.py "${ARGS[@]}" | tee run.log
           {
             echo '### 수집 요약'
