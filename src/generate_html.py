@@ -636,6 +636,18 @@ def build_pending_laws(bills, covered_keys):
     return out
 
 
+def clean_bill_reason(text):
+    """의안정보시스템 팝업에서 긁어 온 글의 앞뒤 화면 문구를 걷어낸다.
+    앞: "창닫기 / [의안번호] 법안명 / 발의자 / (대안의) 제안이유 및 주요내용", 뒤: "의안 상세정보 / 인쇄 / 창닫기"."""
+    if not isinstance(text, str) or "해당 의안 정보를 찾을 수 없습니다" in text:
+        return ""
+    m = re.search(r"제안이유(?: 및 주요내용)?\s*\n", text)
+    if m and m.start() < 400:
+        text = text[m.end():]
+    text = re.sub(r"\s*(?:의안 상세정보\s*)?(?:인쇄\s*)?창닫기\s*$", "", text)
+    return text.strip("\n").rstrip()
+
+
 def build_focus_bills_page(bills, now_kst):
     """상법·자본시장법 법안만 모아 정렬 가능한 표로 만든다(docs/focus_bills.html, 2026-12-11 사용자 요청).
     제안이유 원문은 collect_bills.py가 data/bills/bill_texts.csv에 쌓아 둔다(없으면 AI 요약만 보인다)."""
@@ -660,7 +672,7 @@ def build_focus_bills_page(bills, now_kst):
     for b in bills:
         if not (b.get("name", "").startswith(prefixes)):
             continue
-        reason = texts.get(b.get("id", ""), "")
+        reason = clean_bill_reason(texts.get(b.get("id", ""), ""))
         rows.append({
             "law": bill_issues.law_of(b["name"]), "id": b.get("id", ""), "no": b.get("no", ""), "name": b["name"],
             "proposer": b.get("proposer", ""), "repProposer": b.get("repProposer", ""),

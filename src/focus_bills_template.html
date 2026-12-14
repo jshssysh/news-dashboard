@@ -25,7 +25,9 @@ h1 { font-size:1.2rem; margin:0 0 4px; }
 .chip small { opacity:.7; }
 .count { color:var(--muted); font-size:.82rem; margin:4px 0 6px; }
 .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
-table { border-collapse:collapse; width:100%; min-width:1500px; }
+table { border-collapse:collapse; width:100%; min-width:1900px; }
+td { white-space:nowrap; }
+td.name, td.gist, tr.detail td { white-space:normal; }
 th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
 th { position:sticky; top:0; background:var(--card); cursor:pointer; white-space:nowrap; font-size:.82rem; user-select:none; }
 th.sorted::after { content:" ▲"; font-size:.7em; }
@@ -33,6 +35,10 @@ th.sorted.desc::after { content:" ▼"; }
 tr.row { cursor:pointer; }
 tr.row:hover td { background:var(--card); }
 td.name { min-width:240px; font-weight:600; }
+td.gist { min-width:280px; max-width:420px; font-size:.82rem; color:var(--fg); }
+td.gist .more { color:var(--accent); font-size:.74rem; white-space:nowrap; }
+.tools { display:flex; gap:8px; align-items:center; margin:4px 0 6px; }
+.tools button { padding:4px 10px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; font:inherit; font-size:.8rem; cursor:pointer; }
 td.name a { color:var(--accent); text-decoration:none; }
 .law { font-size:.74rem; padding:1px 7px; border-radius:4px; background:var(--card); border:1px solid var(--line); white-space:nowrap; }
 .tag { display:inline-block; background:var(--chip); color:var(--chipfg); border-radius:4px; padding:0 6px; margin:1px 2px 1px 0; font-size:.72rem; }
@@ -43,7 +49,7 @@ tr.detail td { background:var(--card); }
 </head>
 <body>
 <h1>상법·자본시장법 법안 (제22대 국회)</h1>
-<div class="sub">제목을 눌러 정렬하고, 행을 누르면 제안이유·주요내용이 펼쳐집니다. 국회 의안정보시스템 자료 기준 · 생성 __GENERATED_AT__ · <a href="index.html">대시보드로</a></div>
+<div class="sub">제목을 눌러 정렬하고, 행(또는 ▸ 제안이유 보기)을 누르면 제안이유 전문이 펼쳐집니다. 국회 의안정보시스템 자료 기준 · 생성 __GENERATED_AT__ · <a href="index.html">대시보드로</a></div>
 <div class="stats" id="stats"></div>
 <div class="filters">
   <select id="fLaw"><option value="">법 전체</option></select>
@@ -54,13 +60,13 @@ tr.detail td { background:var(--card); }
   <input id="fQ" type="search" placeholder="법안명·발의자·제안이유에서 검색 (띄어쓰기 무시)">
 </div>
 <div class="issues" id="issues"></div>
-<div class="count" id="count"></div>
+<div class="tools"><span class="count" id="count"></span><button id="expandAll">제안이유 전체 펼치기</button></div>
 <div class="wrap"><table id="tbl"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
 <script>
 const DATA = __DATA_JSON__;
 const STAGE_RANK = { '입안 및 발의': 0, '상임위 심사': 1, '법사위 심사': 2, '본회의 의결': 3, '공포': 4 };
 const COLS = [
-  { k: 'law', t: '법' }, { k: 'no', t: '의안번호', n: true }, { k: 'name', t: '법안명' },
+  { k: 'law', t: '법' }, { k: 'no', t: '의안번호', n: true }, { k: 'name', t: '법안명' }, { k: 'gist', t: '주요 내용' },
   { k: 'proposer', t: '발의자(공동발의)' }, { k: 'party', t: '정당' }, { k: 'date', t: '발의일' },
   { k: 'committeeDt', t: '상임위 회부' }, { k: 'committeePresentDt', t: '상임위 상정' }, { k: 'committeeDoneDt', t: '상임위 처리' },
   { k: 'lawDt', t: '법사위' }, { k: 'plenaryDt', t: '본회의' }, { k: 'announceDt', t: '공포' },
@@ -79,6 +85,7 @@ const rows = DATA.map(b => ({
   ...b, rep: (b.repProposer || '').replace(/\(.*$/, '') || (b.proposer || '').replace(/\(.*$/, ''),
   stageRank: STAGE_RANK[b.stage] ?? 0,
   age: ageDays(b),
+  gist: b.summary || (b.reason || '').replace(/\s+/g, ' ').slice(0, 120),
   hay: nz([b.name, b.proposer, b.reason, b.summary, b.no].join(' ')),
 }));
 let sortKey = 'date', sortDesc = true, issueSel = '';
@@ -109,12 +116,13 @@ function render() {
   document.getElementById('body').innerHTML = list.map((r, i) => `<tr class="row" data-i="${i}">
     <td><span class="law">${esc(r.law)}</span></td><td>${esc(r.no)}</td>
     <td class="name"><a href="https://likms.assembly.go.kr/bill/billDetail.do?billId=${encodeURIComponent(r.id)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(r.name)}</a></td>
+    <td class="gist">${esc(r.gist) || '<span class="none">-</span>'}${r.reason ? ' <span class="more">▸ 제안이유 보기</span>' : ''}</td>
     <td title="${esc(r.proposer)}">${esc(r.proposerShort || r.proposer)}</td><td>${esc(r.party)}</td><td>${esc(r.date)}</td>
     <td>${esc(r.committeeDt)}</td><td>${esc(r.committeePresentDt)}</td><td>${esc(r.committeeDoneDt)}${r.committeeResult ? `<br><small>${esc(r.committeeResult)}</small>` : ''}</td>
     <td>${esc(r.lawDt)}${r.lawResult ? `<br><small>${esc(r.lawResult)}</small>` : ''}</td><td>${esc(r.plenaryDt)}${r.plenaryResult ? `<br><small>${esc(r.plenaryResult)}</small>` : ''}</td><td>${esc(r.announceDt)}</td>
     <td>${esc(r.committee)}</td>
     <td>${esc(r.stage)}</td><td>${esc(r.result)}</td><td>${r.age.toLocaleString('ko-KR')}일</td><td>${(r.issues || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="none">-</span>'}</td></tr>
-    <tr class="detail" style="display:none"><td colspan="${COLS.length}">${r.reason ? `<div class="reason">${esc(r.reason)}</div>` : (r.summary ? `<div class="reason">${esc(r.summary)}<br><span class="none">(제안이유 원문은 아직 수집 전입니다 - 위 AI 요약만 있습니다)</span></div>` : '<span class="none">제안이유 원문이 아직 수집되지 않았습니다. 법안명을 눌러 의안정보시스템에서 확인하세요.</span>')}
+    <tr class="detail" style="display:${allOpen ? '' : 'none'}"><td colspan="${COLS.length}">${r.reason ? `<div class="reason">${esc(r.reason)}</div>` : (r.summary ? `<div class="reason">${esc(r.summary)}<br><span class="none">(제안이유 원문은 아직 수집 전입니다 - 위 AI 요약만 있습니다)</span></div>` : '<span class="none">제안이유 원문이 아직 수집되지 않았습니다. 법안명을 눌러 의안정보시스템에서 확인하세요.</span>')}
     ${r.altBillName ? `<div class="none">대안 반영: ${esc(r.altBillName)}</div>` : ''}</td></tr>`).join('');
   document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => { const d = tr.nextElementSibling; d.style.display = d.style.display === 'none' ? '' : 'none'; }));
 }
@@ -136,6 +144,12 @@ document.getElementById('head').addEventListener('click', e => { const th = e.ta
   if (sortKey === th.dataset.k) sortDesc = !sortDesc; else { sortKey = th.dataset.k; sortDesc = false; } render(); });
 ['fLaw', 'fStage', 'fResult', 'fCommittee', 'fParty'].forEach(id => document.getElementById(id).addEventListener('change', render));
 document.getElementById('fQ').addEventListener('input', render);
+let allOpen = false;
+document.getElementById('expandAll').addEventListener('click', e => {
+  allOpen = !allOpen;
+  document.querySelectorAll('tr.detail').forEach(d => d.style.display = allOpen ? '' : 'none');
+  e.target.textContent = allOpen ? '제안이유 전체 접기' : '제안이유 전체 펼치기';
+});
 renderStats(); renderIssues(); render();
 </script>
 </body>
