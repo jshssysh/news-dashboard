@@ -15,6 +15,7 @@
 """
 import argparse
 import html
+import json
 import os
 import re
 import sys
@@ -79,20 +80,52 @@ def categorize(title, body):
 
 
 # ── 1) 웹 검색 ───────────────────────────────────────────
-def web_fetch(session, q, ds, de, start, stats):
-    params = {"where": "news", "query": q, "sort": "0", "pd": "3", "ds": ds, "de": de,
-              "nso": f"so:r,p:from{ds.replace('.', '')}to{de.replace('.', '')}", "start": start}
+def _get(session, url, params, stats, min_len):
     for attempt in range(4):
         time.sleep(WEB_INTERVAL * (1 + 3 * attempt))
         stats["web_calls"] += 1
         try:
-            r = session.get(WEB_URL, params=params, timeout=20)
-            if r.status_code == 200 and len(r.text) > 30000:
+            r = session.get(url, params=params, timeout=20)
+            if r.status_code == 200 and len(r.text) > min_len:
                 return r.text
             stats["web_bad"] += 1
         except requests.RequestException:
             stats["web_bad"] += 1
     return ""
+
+
+def web_first(session, q, ds, de, stats):
+    """첫 페이지(10건)와 다음 결과를 부르는 주소(스크롤 API)."""
+    params = {"where": "news", "query": q, "sort": "0", "pd": "3", "ds": ds, "de": de,
+              "nso": f"so:r,p:from{ds.replace('.', '')}to{de.replace('.', '')}"}
+    h = _get(session, WEB_URL, params, stats, 30000)
+    m = re.search(r'"url":\s*"(https:\\/\\/s\.search\.naver\.com\\/p\\/newssearch\\/[^"]*tab\\/more[^"]+)"', h)
+    more = json.loads('"' + m.group(1) + '"') if m else ""
+    return h, more
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from _strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _strings(v)
+
+
+def web_more(session, more_url, start, stats):
+    """스크롤 API로 start번째부터. 응답이 JSON이면 안의 HTML 조각을 모두 이어 붙인다.
+    (2026-12 기준 화면은 search.naver.com의 start를 무시하고 같은 10건을 되풀이해 준다)"""
+    url = re.sub(r"([?&]start=)\d+", lambda m: m.group(1) + str(start), more_url)
+    t = _get(session, url, None, stats, 50)
+    if t.lstrip().startswith(("{", "[")):
+        try:
+            return "\n".join(_strings(json.loads(t)))
+        except ValueError:
+            pass
+    return t
 
 
 def web_parse(h):
@@ -139,17 +172,25 @@ def collect_web(queries, y0, y1, today, stats, logs):
     for q in queries:
         for ds, de in periods(y0, y1, today):
             got = rel = 0
+            seen = set()
+            h, more = web_first(s, q, ds, de, stats)
             for page in range(WEB_PAGES):
-                it = web_parse(web_fetch(s, q, ds, de, 1 + 10 * page, stats))
+                if page:
+                    if not more:
+                        stats["web_no_more_url"] += 1
+                        break
+                    h = web_more(s, more, 1 + 10 * page, stats)
+                it = [x for x in web_parse(h) if x["link"] not in seen]
+                seen.update(x["link"] for x in it)
                 for x in it:
                     x.update(source="웹", query=q)
                 rows += it
                 got += len(it)
                 page_rel = sum(1 for x in it if relevance(x["title"], x["body"]))
                 rel += page_rel
-                if len(it) < 10 or page_rel == 0:
+                if not it or page_rel == 0:
                     break
-            logs.append({"수집원": "웹", "검색어": q, "기간": f"{ds}~{de}", "받은 건수": got, "관련 건수": rel})
+            logs.append({"수집원": "웹", "검색어": q, "기간": f"{ds}~{de}", "받은 건수(새 기사)": got, "관련 건수": rel})
             print(f"[웹] {q} {ds}~{de}: {got}건(관련 {rel})", flush=True)
             if stats["web_calls"] >= 40 and stats["web_bad"] / stats["web_calls"] > 0.5:
                 print("[경고] 웹 검색 응답 절반 이상 실패 - 차단으로 보고 웹 수집을 멈춥니다.", flush=True)
@@ -197,7 +238,7 @@ def collect_api(queries, stats, logs):
                 got += len(items)
                 if len(items) < 100:
                     break
-            logs.append({"수집원": f"API({sort})", "검색어": q, "기간": "", "받은 건수": got, "관련 건수": ""})
+            logs.append({"수집원": f"API({sort})", "검색어": q, "기간": "", "받은 건수(새 기사)": got, "관련 건수": ""})
             print(f"[API {sort}] {q}: {got}건", flush=True)
     return rows
 
@@ -262,9 +303,9 @@ def save_xlsx(recs, logs, stats, path):
         ws2.append([int(y), a, b, a + b])
 
     ws3 = wb.create_sheet("수집로그")
-    ws3.append(["수집원", "검색어", "기간", "받은 건수", "관련 건수"])
+    ws3.append(["수집원", "검색어", "기간", "받은 건수(새 기사)", "관련 건수"])
     for l in logs:
-        ws3.append([l["수집원"], l["검색어"], l["기간"], l["받은 건수"], l["관련 건수"]])
+        ws3.append(list(l.values()))
     ws3.append([])
     for k, v in stats.items():
         ws3.append([k, str(v)])
@@ -282,7 +323,7 @@ def main():
 
     queries = QUERIES[: a.limit_queries] if a.limit_queries else QUERIES
     today = datetime.now(KST).strftime("%Y.%m.%d")
-    stats = {"web_calls": 0, "web_bad": 0, "web_blocked": False, "api_calls": 0}
+    stats = {"web_calls": 0, "web_bad": 0, "web_no_more_url": 0, "web_blocked": False, "api_calls": 0}
     logs = []
     print(f"검색어 {len(queries)}개, {a.start_year}~{a.end_year}년", flush=True)
 
@@ -299,7 +340,7 @@ def main():
     print(f"받은 행 {len(rows)}건 → 관련·중복제거 후 {len(recs)}건 (상 {sum(r['rel'] == '상' for r in recs)})")
     for y in sorted({r['date'][:4] for r in recs}):
         print(f"  {y}년: {sum(1 for r in recs if r['date'][:4] == y)}건")
-    print(f"웹 호출 {stats['web_calls']}회(실패 {stats['web_bad']}, 차단판정 {stats['web_blocked']}), API 호출 {stats['api_calls']}회")
+    print(f"웹 호출 {stats['web_calls']}회(실패 {stats['web_bad']}, 다음주소 없음 {stats['web_no_more_url']}, 차단판정 {stats['web_blocked']}), API 호출 {stats['api_calls']}회")
     print(f"저장: {path}")
     if not recs:
         sys.exit("[오류] 관련 기사가 0건입니다. 수집로그를 확인하세요.")
