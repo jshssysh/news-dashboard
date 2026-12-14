@@ -1,0 +1,74 @@
+# [임시] 공정위 × 재건축·재개발·정비사업 기사 수집 (tools/naver_redevelopment)
+# 2018년~현재. 네이버 웹 뉴스 검색을 반기 단위로 나눠 받고, 뉴스 검색 API로 보충한다.
+# GitHub 웹 Actions 탭에서 "Run workflow" 버튼으로만 실행한다(자동 실행 없음).
+# 결과 엑셀은 커밋하지 않고 Artifact(naver-redevelopment, 7일 보관)로만 올린다.
+name: "[임시] 공정위 정비사업 뉴스 - 18년~현재"
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_year:
+        description: "시작 연도"
+        default: "2018"
+        required: true
+      end_year:
+        description: "끝 연도 (비우면 올해)"
+        required: false
+      limit_queries:
+        description: "시험용 검색어 개수 (비우면 전체 14개)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: naver-redevelopment
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: tools/naver_redevelopment
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: 파이썬 환경 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 필수 라이브러리 설치
+        run: pip install -r requirements.txt
+
+      - name: 기사 수집
+        env:
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          IN_START: ${{ inputs.start_year }}
+          IN_END: ${{ inputs.end_year }}
+          IN_LIMIT: ${{ inputs.limit_queries }}
+        run: |
+          set -o pipefail
+          ARGS=(--start-year "$IN_START" --out-dir out)
+          if [ -n "$IN_END" ]; then ARGS+=(--end-year "$IN_END"); fi
+          if [ -n "$IN_LIMIT" ]; then ARGS+=(--limit-queries "$IN_LIMIT"); fi
+          python collect_redevelopment_news.py "${ARGS[@]}" | tee run.log
+          {
+            echo '### 수집 요약'
+            echo '```'
+            sed -n '/===== 요약 =====/,$p' run.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 결과 파일 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: naver-redevelopment
+          path: tools/naver_redevelopment/out/*.xlsx
+          retention-days: 7
+          if-no-files-found: warn
