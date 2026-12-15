@@ -99,6 +99,9 @@ a.badge-skipped:hover { text-decoration: underline; }
 .badge-fail { background-color: #f3e5f5; color: #7b1fa2; }
 .badge-skipped { background-color: rgba(128,128,128,0.18); color: var(--app-text); opacity: 0.7; }
 .chip-category { background: var(--app-secondary-bg); border: 1px solid var(--app-border); }
+/* 발의 후 7일 넘게 상임위에 회부되지 않은 법안 표시(사용자 요청, 2026-12-15) */
+.bill-unref-badge { display: inline-block; margin-left: 4px; padding: 2px 8px; border-radius: 5px; font-size: 0.78em; font-weight: 700;
+  background: rgba(230, 150, 30, 0.18); color: #d98a12; border: 1px solid rgba(230, 150, 30, 0.55); white-space: nowrap; }
 .chip-tag-warn { background-color: #fdecea; color: #c62828; }
 .chip-alert { background-color: #c62828; color: #fff; font-size: 0.76em; }
 @media (prefers-color-scheme: dark) {
@@ -1387,7 +1390,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-15 07:59 (GitHub Actions에서 자동 생성됨)</div>
+  <div class="generated-note">생성 시각: 2026-12-15 12:27 (GitHub Actions에서 자동 생성됨)</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -3425,6 +3428,23 @@ function billStageEventDate(b, stage) {
   if (stage === '공포') return b.announceDt || b.plenaryDt || null;
   return null;
 }
+// 발의됐는데 아직 상임위에 회부되지 않은 날수(보고 있는 날짜 기준). 보통 며칠 안에 회부되므로
+// 7일 이상만 표시한다 - 초광역특구법처럼 소관위가 정해지지 않아 한 달 넘게 묶인 법안이
+// 최신순 목록 맨 끝에 묻히지 않게(사용자 요청, 2026-12-15).
+const BILL_UNREF_MIN_DAYS = 7;
+function billUnreferredDays(b) {
+  if (b.stage !== '입안 및 발의' || b.committeeDt || !b.proposeDate) return 0;
+  // 위원회 대안·위원장 제안 법안은 위원회가 직접 내서 회부 절차가 없다.
+  if ((b.name || '').includes('(대안)') || /위원장/.test(b.proposer || b.repProposer || '')) return 0;
+  const base = billViewDate() || new Date().toISOString().slice(0, 10);
+  return Math.max(0, Math.round((new Date(base) - new Date(b.proposeDate)) / 86400000));
+}
+function billUnreferredBadge(b) {
+  const n = billUnreferredDays(b);
+  return n >= BILL_UNREF_MIN_DAYS
+    ? `<span class="bill-unref-badge" title="발의(${b.proposeDate}) 후 ${n}일째 소관 상임위원회에 회부되지 않음">${n}일째 미회부</span>`
+    : '';
+}
 function billStageMatchesInPeriod(b, stage, from, to) {
   const d = billStageEventDate(b, stage);
   if (!d) return false;
@@ -3781,7 +3801,7 @@ function renderBillList() {
           <button type="button" class="cart-inline-btn bill-cart-inline-btn ${cartInCart?'in-cart':''}" data-cart-id="${cartId}"
             data-type="bill" data-title="${cartTitle}" data-link="${summaryLink}" data-category="법안">${cartInCart?'담음':'담기'}</button>
           <button class="star-btn ${isStarred?'starred':''}" data-id="${b.id}" title="즐겨찾기">${isStarred?'★':'☆'}</button>
-          <span class="card-tags"><span class="chip-category">${b.category || '미분류'}</span></span>
+          <span class="card-tags"><span class="chip-category">${b.category || '미분류'}</span>${billUnreferredBadge(b)}</span>
           <a class="article-title bill-popup-link" href="${summaryLink}" data-url="${summaryLink}" title="${titleAttr}">${b.name || '(제목 없음)'}</a>
           ${proposerHtml(b.proposer||b.repProposer||'', b.repProposer, b.repProposerAmbiguous)}${b.no?`<span class="bill-no">의안번호 ${b.no}</span>`:''}<a class="bill-detail-link" href="https://likms.assembly.go.kr/bill/billDetail.do?billId=${encodeURIComponent(b.id)}" target="_blank" rel="noopener">의안 상세 ↗</a>
         </div>
