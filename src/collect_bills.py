@@ -937,11 +937,17 @@ def parse_conf_info(html):
 def fetch_bill_meetings(bill_id):
     """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 아직 없으면 []."""
     try:
-        res = requests.get(LIKMS_CONF_INFO_URL, params={"billId": bill_id}, timeout=15)
+        # 점검에서 응답을 확인한 방식은 POST(billId)다. 처음엔 GET으로 넣었는데 Actions에서
+        # 첫 5건이 연달아 실패해 이력이 하나도 안 쌓였다(2026-12-15).
+        res = requests.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30,
+                            headers={"Referer": f"https://likms.assembly.go.kr/bill/billDetail.do?billId={bill_id}"})
         if res.status_code != 200:
-            print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}")
+            print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}: {res.text[:200]!r}")
             return None
-        return parse_conf_info(res.text)
+        rows = parse_conf_info(res.text)
+        if not rows and "회의정보" not in res.text:
+            print(f"[소관위 회의정보 - 표 없음] {bill_id}: {len(res.text)}자 {res.text[:200]!r}")
+        return rows
     except Exception as e:
         print(f"[소관위 회의정보 예외] {bill_id}: {e}")
         return None
