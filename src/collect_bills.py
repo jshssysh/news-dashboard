@@ -63,6 +63,8 @@ BILL_TEXTS_PATH = paths.BILL_TEXTS
 FOCUS_LAW_PREFIXES = ("상법 ", "자본시장과 금융투자업에 관한 법률")
 FOCUS_TEXT_LIMIT = 6000
 BILL_STATUS_LOG_PATH = paths.BILL_STATUS_LOG
+BILL_MEETINGS_PATH = paths.BILL_MEETINGS
+BILL_MEETINGS_COLUMNS = ["의안ID", "의안번호", "위원회", "회의명", "회의일", "회의결과"]
 BILL_STATUS_LOG_COLUMNS = ["감지일시", "구분", "의안ID", "의안번호", "법안명", "소관위원회", "이전상태", "새상태"]
 MEMBER_LIST_PATH = paths.MEMBER_LIST
 
@@ -129,6 +131,9 @@ MEMBER_INFO_API = "ALLNAMEMBER"  # 국회의원 인적사항 (정당/선수/지�
 COMMITTEE_MEMBER_API = "nktulghcadyhmiqxi"  # 위원회 위원 명단 (JOB_RES_NM에 '위원장'/'간사'/'위원' 구분이 있음)
 BILL_SUMMARY_URL = "https://likms.assembly.go.kr/bill/bi/popup/billSummary.do"
 LIKMS_BILL_STATUS_URL = "https://likms.assembly.go.kr/bill/bi/common/findBillDetail.do"
+# 의안 상세 화면의 "소관위 회의정보" 팝업. billId만 GET하면 회의명·회의일·회의결과 표가 HTML로 온다
+# (probe_assembly_api.py PROBE_MEETINGS로 확인, 2026-12-15). 열린국회정보 API엔 소위 이력이 없다.
+LIKMS_CONF_INFO_URL = "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do"
 
 # 전체 법안이 수만 건이라, 이 기간 이내 발의된 것만 AI 한줄요약을 만든다
 # (오래된 대기 법안은 법안명/상태/링크만 표시되고 요약은 "준비 중"으로 남음)
@@ -906,6 +911,96 @@ def collect_focus_bill_texts(bills):
     return texts
 
 
+DATE_ONLY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def parse_conf_info(html):
+    """소관위 회의정보 팝업 HTML -> [{"위원회", "회의명", "회의일", "회의결과"}].
+    표 글자가 "정무위원회 회의정보 / 회의명 / 회의일 / 회의결과 / 회의록 / (회의명 / 날짜 /
+    결과 / 회의록뷰어 / 회의정보 / PDF)…" 순서로 나온다(2026-12-15 실측). 태그 구조 대신
+    날짜 줄을 기준으로 앞 줄을 회의명, 뒤 줄을 결과로 읽는다."""
+    body = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", html or "")
+    text = re.sub(r"<[^>]+>", "\n", body)
+    lines = [t for t in (re.sub(r"\s+", " ", x).strip() for x in text.splitlines()) if t]
+    committee, rows = "", []
+    for i, t in enumerate(lines):
+        if t.endswith(" 회의정보") and len(t) > 5:
+            committee = t[:-5].strip()
+        elif DATE_ONLY_RE.fullmatch(t) and 0 < i < len(lines) - 1 and ("회의" in lines[i - 1] or "소위" in lines[i - 1]):
+            result = lines[i + 1]
+            if result in ("회의록뷰어", "회의정보", "PDF"):
+                result = ""
+            rows.append({"위원회": committee, "회의명": lines[i - 1], "회의일": t, "회의결과": result})
+    return rows
+
+
+def fetch_bill_meetings(bill_id):
+    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 아직 없으면 []."""
+    try:
+        res = requests.get(LIKMS_CONF_INFO_URL, params={"billId": bill_id}, timeout=15)
+        if res.status_code != 200:
+            print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}")
+            return None
+        return parse_conf_info(res.text)
+    except Exception as e:
+        print(f"[소관위 회의정보 예외] {bill_id}: {e}")
+        return None
+
+
+def collect_focus_bill_meetings(bills, now_str):
+    """상법·자본시장법 법안 중 아직 진행 중인 것의 소관위 회의 이력(소위 상정·축조심사·의결)을 받아
+    bill_meetings.csv에 쓴다. 계류의안 API는 상임위 전체회의 결과만 줘서, 소위에서 의결된 법안도
+    전체회의 전까진 "심사중"으로만 보였다(2205521, 2026-12-15 사용자 요청).
+    받지 못한 법안(접속 실패·공포 등으로 끝난 법안)은 직전 이력을 그대로 둔다.
+    직전 파일이 있으면 새로 생긴 회의를 bill_status_log.csv에 "소관위회의"로 남긴다."""
+    prev = {}
+    had_file = os.path.exists(BILL_MEETINGS_PATH)
+    if had_file:
+        try:
+            pdf = pd.read_csv(BILL_MEETINGS_PATH, dtype=str, encoding="utf-8-sig").fillna("")
+            for r in pdf.to_dict("records"):
+                prev.setdefault(r["의안ID"], []).append(r)
+        except Exception as e:
+            print(f"[이전 bill_meetings.csv 로드 실패] {e}")
+    targets = [b for b in bills if is_focus_bill(b["법안명"]) and b["처리단계"] != "공포"
+               and not any(w in (b["처리결과"] or "") for w in ("폐기", "철회", "부결"))]
+    print(f"[소관위 회의정보] 상법·자본시장법 진행 중 {len(targets)}건 조회")
+    current = dict(prev)
+    entries, fails, got = [], 0, 0
+    for b in targets:
+        rows = fetch_bill_meetings(b["의안ID"])
+        time.sleep(0.3)
+        if rows is None:
+            fails += 1
+            if fails >= 5:
+                print("[소관위 회의정보] 연달아 5건 실패 - 이번엔 여기서 멈춥니다(직전 이력 유지)")
+                break
+            continue
+        fails = 0
+        got += 1
+        rows = [{"의안ID": b["의안ID"], "의안번호": b["의안번호"], **r} for r in rows]
+        old_keys = {(r["회의일"], r["회의명"], r["회의결과"]) for r in prev.get(b["의안ID"], [])}
+        if had_file:
+            for r in rows:
+                if (r["회의일"], r["회의명"], r["회의결과"]) not in old_keys:
+                    entries.append({
+                        "감지일시": now_str, "구분": "소관위회의", "의안ID": b["의안ID"], "의안번호": b["의안번호"],
+                        "법안명": b["법안명"], "소관위원회": r["위원회"] or b["소관위원회"], "이전상태": "",
+                        "새상태": f"{r['회의일']} {r['회의명']} · {r['회의결과']}".strip(" ·"),
+                    })
+        if rows or b["의안ID"] in current:
+            current[b["의안ID"]] = rows
+    out = [r for rows in current.values() for r in rows]
+    pd.DataFrame(out, columns=BILL_MEETINGS_COLUMNS).to_csv(BILL_MEETINGS_PATH, index=False, encoding="utf-8-sig")
+    print(f"[소관위 회의정보] {got}건 받음, 회의 {len(out)}줄 -> {BILL_MEETINGS_PATH}")
+    if entries:
+        write_header = not os.path.exists(BILL_STATUS_LOG_PATH)
+        pd.DataFrame(entries, columns=BILL_STATUS_LOG_COLUMNS).to_csv(
+            BILL_STATUS_LOG_PATH, mode="a", header=write_header, index=False,
+            encoding="utf-8-sig" if write_header else "utf-8")
+        print(f"[변동 로그] 소관위회의 {len(entries)}건 -> {BILL_STATUS_LOG_PATH}")
+
+
 def summarize_bills_with_gemini(items):
     """[{"idx", "name", "text"}] 목록을 배치로 Gemini에 보내 한 줄 요약을 받는다."""
     if not GEMINI_API_KEY or not items:
@@ -1091,6 +1186,11 @@ def main():
     df.to_csv(BILL_LIST_PATH, index=False, encoding="utf-8-sig")
     print(f"[입법 수집 완료] {len(bills)}건 -> {BILL_LIST_PATH}")
     append_status_log(bills, prev_bills, fetch_complete, now_str)
+    try:
+        collect_focus_bill_meetings(bills, now_str)
+    except Exception:
+        print("[소관위 회의정보] 수집 중 오류 - 법안 목록은 그대로 저장됐습니다.")
+        traceback.print_exc()
 
 
 if __name__ == "__main__":

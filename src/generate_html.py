@@ -688,6 +688,7 @@ def build_focus_bills_page(bills, now_kst):
             "plenaryDt": b.get("plenaryDt") or "", "plenaryResult": b.get("plenaryResult") or "",
             "announceDt": b.get("announceDt") or "",
             "summary": b.get("summary") or "", "reason": reason, "altBillName": b.get("altBillName", ""),
+            "meetings": b.get("meetings") or [],
             "issues": bill_issues.classify_issues(b["name"], reason or b.get("summary") or ""),
         })
     with open(FOCUS_PAGE_TEMPLATE_PATH, "r", encoding="utf-8") as f:
@@ -842,6 +843,7 @@ def load_bills():
         bdf = pd.read_csv(path)
     except Exception:
         return []
+    meetings = _load_bill_meetings()
     records = []
     for _, row in bdf.iterrows():
         records.append({
@@ -884,7 +886,26 @@ def load_bills():
             # 위원회 대안 자신 -> 이 대안에 반영된 원안 목록
             "absorbedBills": _parse_absorbed_bills(row.get("반영된원안목록")),
         })
+        # 소관위 회의 이력(소위 상정·축조심사·의결) - 상법·자본시장법 진행 중 법안만 있다.
+        if meetings.get(records[-1]["id"]):
+            records[-1]["meetings"] = meetings[records[-1]["id"]]
     return records
+
+
+def _load_bill_meetings():
+    """{의안ID: [{"date", "name", "result"}, ...]} (회의일 순). collect_bills.py의
+    collect_focus_bill_meetings가 쓰는 bill_meetings.csv에서 읽는다. 없으면 빈 dict."""
+    if not os.path.exists(paths.BILL_MEETINGS):
+        return {}
+    try:
+        mdf = pd.read_csv(paths.BILL_MEETINGS, dtype=str, encoding="utf-8-sig").fillna("")
+    except Exception as e:
+        print(f"[bill_meetings.csv 읽기 실패] {e}")
+        return {}
+    out = {}
+    for r in mdf.sort_values("회의일", kind="stable").to_dict("records"):
+        out.setdefault(r["의안ID"], []).append({"date": r["회의일"], "name": r["회의명"], "result": r["회의결과"]})
+    return out
 
 
 def _opt_str(v):

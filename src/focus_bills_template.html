@@ -69,6 +69,7 @@ const COLS = [
   { k: 'law', t: '법' }, { k: 'no', t: '의안번호', n: true }, { k: 'name', t: '법안명' }, { k: 'gist', t: '주요 내용' },
   { k: 'proposer', t: '발의자(공동발의)' }, { k: 'party', t: '정당' }, { k: 'date', t: '발의일' },
   { k: 'committeeDt', t: '상임위 회부' }, { k: 'committeePresentDt', t: '상임위 상정' }, { k: 'committeeDoneDt', t: '상임위 처리' },
+  { k: 'meetingLast', t: '최근 소관위 회의' },
   { k: 'lawDt', t: '법사위' }, { k: 'plenaryDt', t: '본회의' }, { k: 'announceDt', t: '공포' },
   { k: 'committee', t: '소관위' }, { k: 'stageRank', t: '단계', n: true }, { k: 'result', t: '결과' },
   { k: 'age', t: '경과일', n: true }, { k: 'issues', t: '쟁점' },
@@ -86,6 +87,8 @@ const rows = DATA.map(b => ({
   stageRank: STAGE_RANK[b.stage] ?? 0,
   age: ageDays(b),
   gist: b.summary || (b.reason || '').replace(/\s+/g, ' ').slice(0, 120),
+  // 소관위 회의 이력(소위 포함)의 마지막 회의 - 정렬은 회의일로 된다.
+  meetingLast: (b.meetings || []).length ? b.meetings[b.meetings.length - 1].date : '',
   hay: nz([b.name, b.proposer, b.reason, b.summary, b.no].join(' ')),
 }));
 let sortKey = 'date', sortDesc = true, issueSel = '';
@@ -119,12 +122,20 @@ function render() {
     <td class="gist">${esc(r.gist) || '<span class="none">-</span>'}${r.reason ? ' <span class="more">▸ 제안이유 보기</span>' : ''}</td>
     <td title="${esc(r.proposer)}">${esc(r.proposerShort || r.proposer)}</td><td>${esc(r.party)}</td><td>${esc(r.date)}</td>
     <td>${esc(r.committeeDt)}</td><td>${esc(r.committeePresentDt)}</td><td>${esc(r.committeeDoneDt)}${r.committeeResult ? `<br><small>${esc(r.committeeResult)}</small>` : ''}</td>
+    <td>${r.meetingLast ? `${esc(r.meetingLast)}<br><small>${esc(meetingShort(r.meetings[r.meetings.length - 1]))}</small>` : ''}</td>
     <td>${esc(r.lawDt)}${r.lawResult ? `<br><small>${esc(r.lawResult)}</small>` : ''}</td><td>${esc(r.plenaryDt)}${r.plenaryResult ? `<br><small>${esc(r.plenaryResult)}</small>` : ''}</td><td>${esc(r.announceDt)}</td>
     <td>${esc(r.committee)}</td>
     <td>${esc(r.stage)}</td><td>${esc(r.result)}</td><td>${r.age.toLocaleString('ko-KR')}일</td><td>${(r.issues || []).map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="none">-</span>'}</td></tr>
     <tr class="detail" style="display:${allOpen ? '' : 'none'}"><td colspan="${COLS.length}">${r.reason ? `<div class="reason">${esc(r.reason)}</div>` : (r.summary ? `<div class="reason">${esc(r.summary)}<br><span class="none">(제안이유 원문은 아직 수집 전입니다 - 위 AI 요약만 있습니다)</span></div>` : '<span class="none">제안이유 원문이 아직 수집되지 않았습니다. 법안명을 눌러 의안정보시스템에서 확인하세요.</span>')}
-    ${r.altBillName ? `<div class="none">대안 반영: ${esc(r.altBillName)}</div>` : ''}</td></tr>`).join('');
+    ${r.altBillName ? `<div class="none">대안 반영: ${esc(r.altBillName)}</div>` : ''}
+    ${(r.meetings || []).length ? `<div class="reason"><b>소관위 회의 이력</b><br>${r.meetings.map(m => `${esc(m.date)} ${esc(m.name)} · ${esc(m.result)}`).join('<br>')}</div>` : ''}</td></tr>`).join('');
   document.querySelectorAll('tr.row').forEach(tr => tr.addEventListener('click', () => { const d = tr.nextElementSibling; d.style.display = d.style.display === 'none' ? '' : 'none'; }));
+}
+// 소관위 회의 한 줄을 짧게: "소위 의결(대안반영폐기)", "소위 축조심사", "전체회의 소위회부".
+function meetingShort(m) {
+  const where = /소위/.test(m.name || '') ? '소위' : '전체회의';
+  const decided = (m.result || '').match(/의결\([^)]*\)/);
+  return `${where} ${decided ? decided[0] : ((m.result || '').split('/').pop() || '회의')}`;
 }
 function renderIssues() {
   const cnt = {};
@@ -137,7 +148,7 @@ function renderIssues() {
 function renderStats() {
   const by = (fn) => rows.reduce((m, r) => (m[fn(r)] = (m[fn(r)] || 0) + 1, m), {});
   const laws = by(r => r.law), results = by(r => r.result), withText = rows.filter(r => r.reason).length;
-  const tiles = [['전체', rows.length], ...Object.entries(laws), ['심사중', results['심사중'] || 0], ['공포', results['공포'] || 0], ['대안반영폐기', results['대안반영폐기'] || 0], ['제안이유 수집', `${withText}/${rows.length}`]];
+  const tiles = [['전체', rows.length], ...Object.entries(laws), ['심사중', results['심사중'] || 0], ['공포', results['공포'] || 0], ['대안반영폐기', results['대안반영폐기'] || 0], ['소위 의결', rows.filter(r => r.result === '심사중' && (r.meetings || []).some(m => /소위/.test(m.name) && /의결/.test(m.result))).length], ['제안이유 수집', `${withText}/${rows.length}`]];
   document.getElementById('stats').innerHTML = tiles.map(([k, v]) => `<div class="stat"><b>${typeof v === 'number' ? v.toLocaleString('ko-KR') : v}</b><span>${esc(k)}</span></div>`).join('');
 }
 document.getElementById('head').addEventListener('click', e => { const th = e.target.closest('th'); if (!th) return;

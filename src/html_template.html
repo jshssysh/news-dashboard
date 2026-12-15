@@ -3284,7 +3284,17 @@ function billStepperHtml(b) {
       else { cls = 'step-active'; date = s.startDt; result = null; }
     }
     else { cls = 'step-future'; date = null; result = null; }
-    const resultHtml = result ? ` · ${result}` : '';
+    let resultHtml = result ? ` · ${result}` : '';
+    let titleAttr = '';
+    // 상임위에서 아직 전체회의 결과가 없으면, 소관위 회의 이력(상법·자본시장법만 수집)의
+    // 마지막 회의를 보여 준다 - 소위에서 의결돼도 전체회의 전까진 결과가 비어 있어서
+    // "심사중"으로만 보였다(2205521, 2026-12-15 사용자 요청).
+    if (s.stage === '상임위 심사' && cls === 'step-active' && b.meetings && b.meetings.length) {
+      const last = b.meetings[b.meetings.length - 1];
+      resultHtml = ` · ${billMeetingShort(last)}`;
+      date = last.date;
+      titleAttr = ` title="${b.meetings.map(m => `${m.date} ${m.name} · ${m.result}`).join('\n').replace(/"/g, '&quot;')}"`;
+    }
     const dateHtml = date ? `<span class="step-date">${date}</span>` : '';
     const arrow = i > 0 ? `<span class="bill-step-arrow">›</span>` : '';
     // 대안반영가결/폐기로 끝난 원안이면 그 내용이 반영된 대안으로 가는 링크를,
@@ -3300,8 +3310,16 @@ function billStepperHtml(b) {
       const isOpen = !!state.openBillAlts[b.id];
       altHtml = ` <button type="button" class="bill-alt-toggle" data-id="${b.id}">반영된 법안 ${fmtN(b.absorbedBills.length)}건 ${isOpen?'▲':'▼'}</button>`;
     }
-    return `<span class="bill-step-group">${arrow}<span class="bill-step ${cls}">${s.label}${resultHtml}${dateHtml}${altHtml}</span></span>`;
+    return `<span class="bill-step-group">${arrow}<span class="bill-step ${cls}"${titleAttr}>${s.label}${resultHtml}${dateHtml}${altHtml}</span></span>`;
   }).join('');
+}
+
+// 소관위 회의 한 줄을 짧게: "소위 의결(대안반영폐기)", "소위 축조심사", "전체회의 소위회부".
+function billMeetingShort(m) {
+  const where = /소위/.test(m.name || '') ? '소위' : '전체회의';
+  const decided = (m.result || '').match(/의결\([^)]*\)/);
+  const what = decided ? decided[0] : ((m.result || '').split('/').pop() || '회의');
+  return `${where} ${what}`;
 }
 
 function billAltChildrenHtml(b) {
