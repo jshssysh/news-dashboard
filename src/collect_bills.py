@@ -947,8 +947,9 @@ def fetch_bill_meetings(bill_id):
         return None
 
 
-def collect_focus_bill_meetings(bills, now_str):
-    """상법·자본시장법 법안 중 아직 진행 중인 것의 소관위 회의 이력(소위 상정·축조심사·의결)을 받아
+def collect_focus_bill_meetings(bills, now_str, keywords=()):
+    """상법·자본시장법 법안과 공정거래 분야 법안(config/bill_keywords.yaml의 법률명 - 키워드를 더하면
+    대상도 늘어난다, 2026-12-15 사용자 요청) 중 아직 진행 중인 것의 소관위 회의 이력(소위 상정·축조심사·의결)을 받아
     bill_meetings.csv에 쓴다. 계류의안 API는 상임위 전체회의 결과만 줘서, 소위에서 의결된 법안도
     전체회의 전까진 "심사중"으로만 보였다(2205521, 2026-12-15 사용자 요청).
     받지 못한 법안(접속 실패·공포 등으로 끝난 법안)은 직전 이력을 그대로 둔다.
@@ -962,9 +963,10 @@ def collect_focus_bill_meetings(bills, now_str):
                 prev.setdefault(r["의안ID"], []).append(r)
         except Exception as e:
             print(f"[이전 bill_meetings.csv 로드 실패] {e}")
-    targets = [b for b in bills if is_focus_bill(b["법안명"]) and b["처리단계"] != "공포"
+    targets = [b for b in bills if (is_focus_bill(b["법안명"]) or any(k in b["법안명"] for k in keywords))
+               and b["처리단계"] != "공포"
                and not any(w in (b["처리결과"] or "") for w in ("폐기", "철회", "부결"))]
-    print(f"[소관위 회의정보] 상법·자본시장법 진행 중 {len(targets)}건 조회")
+    print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(targets)}건 조회")
     current = dict(prev)
     entries, fails, got = [], 0, 0
     for b in targets:
@@ -1187,7 +1189,7 @@ def main():
     print(f"[입법 수집 완료] {len(bills)}건 -> {BILL_LIST_PATH}")
     append_status_log(bills, prev_bills, fetch_complete, now_str)
     try:
-        collect_focus_bill_meetings(bills, now_str)
+        collect_focus_bill_meetings(bills, now_str, list(keywords_map))
     except Exception:
         print("[소관위 회의정보] 수집 중 오류 - 법안 목록은 그대로 저장됐습니다.")
         traceback.print_exc()

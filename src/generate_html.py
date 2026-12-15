@@ -886,7 +886,7 @@ def load_bills():
             # 위원회 대안 자신 -> 이 대안에 반영된 원안 목록
             "absorbedBills": _parse_absorbed_bills(row.get("반영된원안목록")),
         })
-        # 소관위 회의 이력(소위 상정·축조심사·의결) - 상법·자본시장법 진행 중 법안만 있다.
+        # 소관위 회의 이력(소위 상정·축조심사·의결) - 상법·자본시장법·공정거래 분야 진행 중 법안만 있다.
         if meetings.get(records[-1]["id"]):
             records[-1]["meetings"] = meetings[records[-1]["id"]]
     return records
