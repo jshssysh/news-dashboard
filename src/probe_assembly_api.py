@@ -195,53 +195,65 @@ def probe_bill_details(bill_ids):
 MEETING_HINTS = ("소위", "회의", "축조", "상정", "대안반영")
 
 
+def _page_text_lines(html):
+    body = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", html)
+    text = re.sub(r"<[^>]+>", "\n", body)
+    return [t for t in (re.sub(r"\s+", " ", x).strip() for x in text.splitlines()) if t]
+
+
 def probe_meeting_endpoints(bill_ids):
-    """의안 상세 화면의 "소관위 회의정보"(소위 상정·축조심사·의결 이력)를 주는 주소를 찾는다.
-    열린국회정보 API 계류의안엔 상임위 전체회의 결과만 있어서 소위 의결이 안 보인다
-    (2205521이 12/8 소위에서 대안반영폐기됐는데 데이터엔 심사중, 2026-12-15).
-    화면 HTML과 그 화면이 부르는 스크립트 파일에서 .do 주소를 모두 뽑아, 이름에
-    회의·위원회 쪽 낌새가 있는 주소를 billId로 불러 응답 앞부분을 찍는다."""
+    """의안 상세 화면의 "소관위 회의정보"(소위 상정·축조심사·의결 이력)를 받는 법을 찾는다.
+    1차(2026-12-15): 화면 스크립트에서 /bi/bill/detail/confInfoList.do를 찾았지만 billId만
+    POST하면 일반 HTML 화면(17KB)이 와서, 2차로 billDetail.js가 이 주소를 어떻게 부르는지
+    (파라미터·헤더)와 상세 화면 세션·CSRF 토큰을 붙여 부른 응답의 본문 글자를 찍는다."""
     base = "https://likms.assembly.go.kr"
+    try:
+        js = requests.get(f"{base}/bill/static/js/bi/bill/billDetail.js", timeout=30).text
+    except requests.exceptions.RequestException as e:
+        js = ""
+        print(f"  billDetail.js 접속 실패 {type(e).__name__}")
+    for word in ("confInfoList", "confInfo", "cmtConf", "conf"):
+        spots = [m.start() for m in re.finditer(word, js)][:4]
+        for s in spots:
+            print(f"  [billDetail.js '{word}'] {re.sub(chr(92) + 's+', ' ', js[max(0, s - 700):s + 900])}")
+        if spots:
+            break
     for bill_id in bill_ids:
-        print(f"\n===== [회의정보 찾기] {bill_id} =====")
+        print(f"\n===== [회의정보 2차] {bill_id} =====")
+        sess = requests.Session()
         try:
-            html = requests.get(LIKMS_DETAIL_URL, params={"billId": bill_id}, timeout=30).text
+            html = sess.get(LIKMS_DETAIL_URL, params={"billId": bill_id}, timeout=30).text
         except requests.exceptions.RequestException as e:
             print(f"  상세 화면 접속 실패 {type(e).__name__}")
             continue
-        sources = [html]
-        for src in re.findall(r'<script[^>]+src="([^"]+)"', html):
-            url = src if src.startswith("http") else base + (src if src.startswith("/") else "/bill/" + src)
-            if "likms.assembly.go.kr" not in url:
-                continue
+        m = re.search(r'name="_csrf" content="([^"]+)"', html)
+        token = m.group(1) if m else ""
+        lines = _page_text_lines(html)
+        idx = [i for i, t in enumerate(lines) if "회의정보" in t or "소위" in t]
+        print(f"  상세 화면 본문에서 회의정보·소위 줄 {len(idx)}개")
+        for i in idx[:10]:
+            print(f"    {' | '.join(lines[i:i + 12])[:600]}")
+        url = f"{base}/bill/bi/bill/detail/confInfoList.do"
+        heads = {"X-Requested-With": "XMLHttpRequest", "X-CSRF-TOKEN": token, "Referer": f"{LIKMS_DETAIL_URL}?billId={bill_id}"}
+        tries = [
+            ("POST", {"billId": bill_id}, heads),
+            ("POST", {"billId": bill_id, "_csrf": token}, heads),
+            ("GET", {"billId": bill_id}, heads),
+        ]
+        for method, data, h in tries:
             try:
-                js = requests.get(url, timeout=30).text
-            except requests.exceptions.RequestException:
+                r = sess.request(method, url, data=data if method == "POST" else None,
+                                 params=data if method == "GET" else None, headers=h, timeout=30)
+            except requests.exceptions.RequestException as e:
+                print(f"  {method} {list(data)}: 접속 실패 {type(e).__name__}")
                 continue
-            print(f"  스크립트 {url} ({len(js)}자)")
-            sources.append(js)
-        paths_found = sorted({p for s in sources for p in re.findall(r"""['"](/?[\w/]*?\w+\.do)['"]""", s)})
-        print(f"  .do 주소 {len(paths_found)}개: {', '.join(paths_found)}")
-        cands = [p for p in paths_found
-                 if re.search(r"(?i)mtg|meet|conf|cmt|cmmt|comm|sub|hist|proc|step|jdg|detail", p)]
-        for p in cands[:40]:
-            path = p if p.startswith("/") else "/" + p
-            if not path.startswith("/bill/"):
-                path = "/bill" + path
-            for method in ("POST", "GET"):
-                try:
-                    r = requests.request(method, base + path,
-                                         data={"billId": bill_id} if method == "POST" else None,
-                                         params={"billId": bill_id} if method == "GET" else None, timeout=30)
-                except requests.exceptions.RequestException as e:
-                    print(f"  {method} {path}: 접속 실패 {type(e).__name__}")
-                    continue
-                out = re.sub(r"\s+", " ", r.text)
-                hit = any(h in out for h in MEETING_HINTS)
-                print(f"  {method} {path}: HTTP {r.status_code}, {len(r.text)}자{' ★회의 낌새' if hit else ''}")
-                if hit and r.status_code == 200:
-                    print(f"    앞부분: {out[:2500]}")
-                    break
+            ct = r.headers.get("Content-Type", "")
+            print(f"  {method} {list(data)}: HTTP {r.status_code}, {ct}, {len(r.text)}자")
+            if "json" in ct:
+                print(f"    {re.sub(chr(92) + 's+', ' ', r.text)[:3000]}")
+            else:
+                body = _page_text_lines(r.text)
+                print(f"    본문 글자 {len(body)}줄: {' | '.join(body)[:3000]}")
 
 
 def main():
