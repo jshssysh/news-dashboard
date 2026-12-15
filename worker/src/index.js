@@ -7,7 +7,14 @@
  * 자세한 설명은 각 핸들러 함수 위 주석 참고.
  */
 
-const ALLOWED_ORIGIN = "https://jshssysh.github.io";
+// 2026-12-15 사이트 주소를 dailybrief-sy.com으로 옮겼다(GitHub Pages 사용자 도메인).
+// 예전 주소(github.io)는 GitHub가 새 주소로 넘겨 주지만, 옮기는 사이 열려 있던 탭을 위해 남겨 둔다.
+const ALLOWED_ORIGINS = [
+  "https://dailybrief-sy.com",
+  "https://www.dailybrief-sy.com",
+  "https://jshssysh.github.io",
+];
+const DEFAULT_ORIGIN = ALLOWED_ORIGINS[0];
 
 // CORS의 Access-Control-Allow-Origin은 브라우저가 "응답을 읽게 해줄지"만 정하는
 // 브라우저 쪽 약속이라, curl 등으로 직접 호출하면 전혀 막지 못한다(이 Worker의
@@ -18,12 +25,16 @@ const ALLOWED_ORIGIN = "https://jshssysh.github.io";
 // 자체를 위조하는 공격자는 못 막지만, 그 정도 비용을 지불할 가치가 없게 만든다.
 function isAllowedOrigin(request) {
   const origin = request.headers.get("Origin");
-  return !origin || origin === ALLOWED_ORIGIN;
+  return !origin || ALLOWED_ORIGINS.includes(origin);
 }
 
-function corsHeaders() {
+// Access-Control-Allow-Origin에는 주소를 하나만 쓸 수 있어서, 허용 목록에 있는
+// 요청 Origin을 그대로 돌려준다(목록에 없으면 기본 주소 - 브라우저가 읽기를 막는다).
+function corsHeaders(request) {
+  const origin = request && request.headers.get("Origin");
   return {
-    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : DEFAULT_ORIGIN,
+    "Vary": "Origin",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
   };
@@ -46,23 +57,32 @@ export default {
       return handleLink(searchParams, env);
     }
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: corsHeaders() });
-    }
-    if (request.method !== "POST") {
-      return jsonResponse({ error: "POST만 지원합니다" }, 405);
-    }
-    if (!isAllowedOrigin(request)) {
-      return jsonResponse({ error: "허용되지 않은 origin입니다" }, 403);
-    }
-
-    if (pathname === "/titles") {
-      return handleTitles(request);
-    }
-
-    return jsonResponse({ error: "없는 경로입니다" }, 404);
+    // 아래 응답들은 jsonResponse가 기본 주소로 CORS 헤더를 달아 두므로,
+    // 마지막에 요청 Origin에 맞는 값으로 바꿔 끼운다.
+    const res = await handleCorsRoutes(request, pathname);
+    const headers = new Headers(res.headers);
+    for (const [k, v] of Object.entries(corsHeaders(request))) headers.set(k, v);
+    return new Response(res.body, { status: res.status, headers });
   },
 };
+
+async function handleCorsRoutes(request, pathname) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders(request) });
+  }
+  if (request.method !== "POST") {
+    return jsonResponse({ error: "POST만 지원합니다" }, 405);
+  }
+  if (!isAllowedOrigin(request)) {
+    return jsonResponse({ error: "허용되지 않은 origin입니다" }, 403);
+  }
+
+  if (pathname === "/titles") {
+    return handleTitles(request);
+  }
+
+  return jsonResponse({ error: "없는 경로입니다" }, 404);
+}
 
 /**
  * "내보내기" 표에 담긴 기사 제목이 네이버 뉴스검색 API 응답 자체에서 이미
