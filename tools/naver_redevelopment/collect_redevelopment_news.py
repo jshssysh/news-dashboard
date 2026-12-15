@@ -1,4 +1,4 @@
-"""[임시] 공정위 × 재건축·재개발·정비사업 기사 수집 (2018년~현재).
+"""[임시] 공정위 × 재건축·재개발·정비사업 기사 수집 (지난 10년: 2016년~현재).
 
 네이버 뉴스 검색 API에는 기간 조건이 없고 검색어당 1,000건까지만 받으므로 옛 기사에 닿지 못한다.
 그래서 두 가지를 같이 쓴다.
@@ -10,7 +10,8 @@
 대시보드 수집(src/)과 관계없는 일회성 도구다. 결과는 커밋하지 않고 Actions Artifact로만 올린다.
 다 쓰면 이 폴더와 .github/workflows/naver-redevelopment-once.yml을 지운다.
 
-  python collect_redevelopment_news.py --start-year 2018 --out-dir out
+  python collect_redevelopment_news.py --start-year 2016 --out-dir out
+  python collect_redevelopment_news.py --start-year 2016 --end-year 2017 --out-dir out   # 앞 구간만 추가로
   python collect_redevelopment_news.py --limit-queries 1 --start-year 2018 --end-year 2018   # 시험
 """
 import argparse
@@ -248,11 +249,12 @@ def norm_title(t):
     return re.sub(r"[^0-9A-Za-z가-힣]", "", t)
 
 
-def finalize(rows, start_date):
+def finalize(rows, start_date, end_date="9999-12-31"):
     by_link, by_title = {}, {}
     for r in rows:
         rel = relevance(r["title"], r["body"])
-        if not rel or not r["date"] or r["date"] < start_date:
+        # 끝 연도 뒤 기사도 뺀다 - 뉴스 검색 API 보충분(최신순)은 기간 조건이 없어 앞 구간만 받을 때 최근 기사가 섞였다
+        if not rel or not r["date"] or r["date"] < start_date or r["date"] > end_date:
             continue
         key = r["link"] or r["naver"]
         nt = norm_title(r["title"])
@@ -315,7 +317,7 @@ def save_xlsx(recs, logs, stats, path):
 def main():
     global WEB_INTERVAL
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start-year", type=int, default=2018)
+    ap.add_argument("--start-year", type=int, default=2016)
     ap.add_argument("--end-year", type=int, default=datetime.now(KST).year)
     ap.add_argument("--limit-queries", type=int, default=0)
     ap.add_argument("--query-from", type=int, default=1, help="이 번호(1부터) 검색어부터 받는다. 막혀서 끊긴 뒤 이어 받을 때")
@@ -335,10 +337,10 @@ def main():
     rows = collect_web(queries, a.start_year, a.end_year, today, stats, logs)
     if not a.skip_api:
         rows += collect_api(queries, stats, logs)
-    recs = finalize(rows, f"{a.start_year}-01-01")
+    recs = finalize(rows, f"{a.start_year}-01-01", f"{a.end_year}-12-31")
 
     Path(a.out_dir).mkdir(parents=True, exist_ok=True)
-    path = Path(a.out_dir) / f"공정위_정비사업_뉴스_{datetime.now(KST):%y%m%d}.xlsx"
+    path = Path(a.out_dir) / f"공정위_정비사업_뉴스_{a.start_year}-{a.end_year}_{datetime.now(KST):%y%m%d}.xlsx"
     save_xlsx(recs, logs, stats, path)
 
     print("===== 요약 =====")
