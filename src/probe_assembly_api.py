@@ -192,10 +192,65 @@ def probe_bill_details(bill_ids):
                         print(f"    ['{h}'] {out[max(0, m.start() - 150):m.start() + 150]}")
 
 
+MEETING_HINTS = ("소위", "회의", "축조", "상정", "대안반영")
+
+
+def probe_meeting_endpoints(bill_ids):
+    """의안 상세 화면의 "소관위 회의정보"(소위 상정·축조심사·의결 이력)를 주는 주소를 찾는다.
+    열린국회정보 API 계류의안엔 상임위 전체회의 결과만 있어서 소위 의결이 안 보인다
+    (2205521이 12/8 소위에서 대안반영폐기됐는데 데이터엔 심사중, 2026-12-15).
+    화면 HTML과 그 화면이 부르는 스크립트 파일에서 .do 주소를 모두 뽑아, 이름에
+    회의·위원회 쪽 낌새가 있는 주소를 billId로 불러 응답 앞부분을 찍는다."""
+    base = "https://likms.assembly.go.kr"
+    for bill_id in bill_ids:
+        print(f"\n===== [회의정보 찾기] {bill_id} =====")
+        try:
+            html = requests.get(LIKMS_DETAIL_URL, params={"billId": bill_id}, timeout=30).text
+        except requests.exceptions.RequestException as e:
+            print(f"  상세 화면 접속 실패 {type(e).__name__}")
+            continue
+        sources = [html]
+        for src in re.findall(r'<script[^>]+src="([^"]+)"', html):
+            url = src if src.startswith("http") else base + (src if src.startswith("/") else "/bill/" + src)
+            if "likms.assembly.go.kr" not in url:
+                continue
+            try:
+                js = requests.get(url, timeout=30).text
+            except requests.exceptions.RequestException:
+                continue
+            print(f"  스크립트 {url} ({len(js)}자)")
+            sources.append(js)
+        paths_found = sorted({p for s in sources for p in re.findall(r"""['"](/?[\w/]*?\w+\.do)['"]""", s)})
+        print(f"  .do 주소 {len(paths_found)}개: {', '.join(paths_found)}")
+        cands = [p for p in paths_found
+                 if re.search(r"(?i)mtg|meet|conf|cmt|cmmt|comm|sub|hist|proc|step|jdg|detail", p)]
+        for p in cands[:40]:
+            path = p if p.startswith("/") else "/" + p
+            if not path.startswith("/bill/"):
+                path = "/bill" + path
+            for method in ("POST", "GET"):
+                try:
+                    r = requests.request(method, base + path,
+                                         data={"billId": bill_id} if method == "POST" else None,
+                                         params={"billId": bill_id} if method == "GET" else None, timeout=30)
+                except requests.exceptions.RequestException as e:
+                    print(f"  {method} {path}: 접속 실패 {type(e).__name__}")
+                    continue
+                out = re.sub(r"\s+", " ", r.text)
+                hit = any(h in out for h in MEETING_HINTS)
+                print(f"  {method} {path}: HTTP {r.status_code}, {len(r.text)}자{' ★회의 낌새' if hit else ''}")
+                if hit and r.status_code == 200:
+                    print(f"    앞부분: {out[:2500]}")
+                    break
+
+
 def main():
     bill_ids = [n.strip() for n in os.environ.get("BILL_IDS", "").split(",") if n.strip()]
     if bill_ids:
-        probe_bill_details(bill_ids)
+        if os.environ.get("PROBE_MEETINGS"):
+            probe_meeting_endpoints(bill_ids)
+        else:
+            probe_bill_details(bill_ids)
         return
     bill_nos = [n.strip() for n in os.environ.get("BILL_NOS", "").split(",") if n.strip()]
     if bill_nos:

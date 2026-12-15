@@ -20,6 +20,11 @@ on:
         required: false
         type: string
         default: ''
+      meetings:
+        description: '체크하면 위 의안ID로 의안 상세의 소관위 회의정보(소위 이력)를 주는 주소를 찾는다.'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   probe:
@@ -42,4 +47,5 @@ jobs:
           BILL_NAME: ${{ github.event.inputs.bill_name }}
           BILL_NOS: ${{ github.event.inputs.bill_nos }}
           BILL_IDS: ${{ github.event.inputs.bill_ids }}
+          PROBE_MEETINGS: ${{ github.event.inputs.meetings == 'true' && '1' || '' }}
         run: python src/probe_assembly_api.py "$BILL_NAME"
