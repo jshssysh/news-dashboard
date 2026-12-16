@@ -996,7 +996,7 @@ def _write_meetings_status(status):
 
 def collect_focus_bill_meetings(bills, now_str, keywords=()):
     """상법·자본시장법 법안과 공정거래 분야 법안(config/bill_keywords.yaml의 법률명 - 키워드를 더하면
-    대상도 늘어난다, 2026-12-15 사용자 요청) 중 아직 진행 중인 것의 소관위 회의 이력(소위 상정·축조심사·의결)을 받아
+    대상도 늘어난다, 2026-12-15 사용자 요청) 중 진행 중인 것(과 끝난 법안은 한 번)의 소관위 회의 이력(소위 상정·축조심사·의결)을 받아
     bill_meetings.csv에 쓴다. 계류의안 API는 상임위 전체회의 결과만 줘서, 소위에서 의결된 법안도
     전체회의 전까진 "심사중"으로만 보였다(2205521, 2026-12-15 사용자 요청).
     받지 못한 법안(접속 실패·공포 등으로 끝난 법안)은 직전 이력을 그대로 둔다.
@@ -1010,15 +1010,30 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
                 prev.setdefault(r["의안ID"], []).append(r)
         except Exception as e:
             print(f"[이전 bill_meetings.csv 로드 실패] {e}")
-    targets = [b for b in bills if (is_focus_bill(b["법안명"]) or any(k in b["법안명"] for k in keywords))
-               and b["처리단계"] != "공포"
-               and not any(w in (b["처리결과"] or "") for w in ("폐기", "철회", "부결"))]
-    print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(targets)}건 조회")
+    in_scope = [b for b in bills if is_focus_bill(b["법안명"]) or any(k in b["법안명"] for k in keywords)]
+    def finished(b):
+        return b["처리단계"] == "공포" or any(w in (b["처리결과"] or "") for w in ("폐기", "철회", "부결"))
+    # 끝난 법안(공포·대안반영폐기 등)은 이력이 더 안 바뀌므로 한 번만 받는다(2026-12-16 사용자 요청 -
+    # 수집을 시작하기 전에 끝난 법안은 이력이 없었다). 한 번 받은 끝난 법안은 상태 파일의
+    # "끝난법안확인"에 적어 다시 묻지 않는다(회의가 없어 400이 온 법안 포함).
+    checked = set()
+    try:
+        with open(paths.BILL_MEETINGS_STATUS, encoding="utf-8") as f:
+            checked = set(json.load(f).get("끝난법안확인") or [])
+    except Exception:
+        pass
+    active = [b for b in in_scope if not finished(b)]
+    # 진행 중에 이력을 받아 둔 법안도 끝난 뒤 한 번 더 받는다 - 끝나게 된 전체회의(대안 의결 등)가
+    # 마지막 실행 뒤에 열렸으면 그 회의가 빠져 있다.
+    done_todo = [b for b in in_scope if finished(b) and b["의안ID"] not in checked]
+    done_ids = {b["의안ID"] for b in done_todo}
+    targets = active + done_todo
+    print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(active)}건 + 끝난 법안 처음 조회 {len(done_todo)}건")
     current = dict(prev)
     log_cutoff = (datetime.strptime(now_str[:10], "%Y-%m-%d") - timedelta(days=MEETING_LOG_DAYS)).strftime("%Y-%m-%d")
     _drop_backfilled_meeting_logs()
     entries, fails, got = [], 0, 0
-    status = {"실행": now_str, "대상": len(targets), "받음": 0, "실패": 0, "회의있는법안": 0,
+    status = {"실행": now_str, "대상": len(targets), "끝난법안조회": len(done_todo), "받음": 0, "실패": 0, "회의있는법안": 0,
               "응답별": {}, "예시": [], "2205521": None}
     session = requests.Session()
     for b in targets:
@@ -1043,9 +1058,11 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
             continue
         fails = 0
         got += 1
+        if b["의안ID"] in done_ids:
+            checked.add(b["의안ID"])
         rows = [{"의안ID": b["의안ID"], "의안번호": b["의안번호"], **r} for r in rows]
         old_keys = {(r["회의일"], r["회의명"], r["회의결과"]) for r in prev.get(b["의안ID"], [])}
-        if had_file:
+        if had_file and b["의안ID"] not in done_ids:  # 끝난 법안의 지난 회의는 변동으로 남기지 않는다
             for r in rows:
                 # 처음 받는 이력(대상이 새로 늘었을 때 포함)을 전부 "새 회의"로 찍지 않도록
                 # 감지 시점 기준 최근 MEETING_LOG_DAYS일 안의 회의만 남긴다.
@@ -1058,6 +1075,7 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
         if rows or b["의안ID"] in current:
             current[b["의안ID"]] = rows
     status["받음"] = got
+    status["끝난법안확인"] = sorted(checked)
     _write_meetings_status(status)
     out = [r for rows in current.values() for r in rows]
     pd.DataFrame(out, columns=BILL_MEETINGS_COLUMNS).to_csv(BILL_MEETINGS_PATH, index=False, encoding="utf-8-sig")
