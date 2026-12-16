@@ -934,25 +934,37 @@ def parse_conf_info(html):
     return rows
 
 
-def fetch_bill_meetings(bill_id, diag=None):
-    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 아직 없으면 [].
-    diag(dict)를 주면 응답 상태·길이·앞부분을 담아 준다(bill_meetings_status.json 용)."""
+LIKMS_BILL_DETAIL_URL = "https://likms.assembly.go.kr/bill/billDetail.do"
+
+
+def fetch_bill_meetings(bill_id, diag=None, session=None):
+    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 없거나 국회가 400을 주면 [].
+    점검(probe_assembly_api.py)에서 표를 받은 두 방식을 차례로 쓴다:
+    1) 헤더 없이 POST billId, 2) 400이면 의안 상세 화면을 먼저 열어 세션·CSRF 토큰을 받고 다시 POST.
+    처음엔 GET(그다음 Referer만 붙인 POST)으로 넣었다가 최근 법안 5건이 연달아 400 Bad Request라
+    "접속 실패 5건"으로 멈춰 이력이 하나도 안 쌓였다(2026-12-16, bill_meetings_status.json).
+    diag(dict)를 주면 응답 상태·길이·앞부분과 성공한 방식을 담는다."""
+    sess = session or requests
     try:
-        # 점검에서 응답을 확인한 방식은 POST(billId)다. 처음엔 GET으로 넣었는데 Actions에서
-        # 첫 5건이 연달아 실패해 이력이 하나도 안 쌓였다(2026-12-15).
-        res = requests.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30,
-                            headers={"Referer": f"https://likms.assembly.go.kr/bill/billDetail.do?billId={bill_id}"})
+        res = sess.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30)
+        how = "post"
+        if res.status_code == 400 and session is not None:
+            page = session.get(LIKMS_BILL_DETAIL_URL, params={"billId": bill_id}, timeout=30).text
+            m = re.search(r'name="_csrf" content="([^"]+)"', page)
+            res = session.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30, headers={
+                "X-Requested-With": "XMLHttpRequest", "X-CSRF-TOKEN": m.group(1) if m else "",
+                "Referer": f"{LIKMS_BILL_DETAIL_URL}?billId={bill_id}"})
+            how = "session"
         if diag is not None:
             body = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", res.text)
-            diag.update({"status": res.status_code, "length": len(res.text), "url": res.url,
+            diag.update({"status": res.status_code, "how": how, "length": len(res.text),
                          "text": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:600]})
+        if res.status_code == 400:
+            return []  # 회의가 없는 법안에서 나는지 아직 모른다 - 상태 파일의 "400" 건수로 본다
         if res.status_code != 200:
             print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}: {res.text[:200]!r}")
             return None
-        rows = parse_conf_info(res.text)
-        if not rows and "회의정보" not in res.text:
-            print(f"[소관위 회의정보 - 표 없음] {bill_id}: {len(res.text)}자 {res.text[:200]!r}")
-        return rows
+        return parse_conf_info(res.text)
     except Exception as e:
         print(f"[소관위 회의정보 예외] {bill_id}: {e}")
         if diag is not None:
@@ -990,11 +1002,14 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
     print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(targets)}건 조회")
     current = dict(prev)
     entries, fails, got = [], 0, 0
-    status = {"실행": now_str, "대상": len(targets), "받음": 0, "실패": 0, "회의있는법안": 0, "예시": [],
-              "2205521": None}
+    status = {"실행": now_str, "대상": len(targets), "받음": 0, "실패": 0, "회의있는법안": 0,
+              "응답별": {}, "예시": [], "2205521": None}
+    session = requests.Session()
     for b in targets:
         diag = {}
-        rows = fetch_bill_meetings(b["의안ID"], diag)
+        rows = fetch_bill_meetings(b["의안ID"], diag, session)
+        key = f'{diag.get("status", "예외")}/{diag.get("how", "-")}'
+        status["응답별"][key] = status["응답별"].get(key, 0) + 1
         time.sleep(0.3)
         if rows is None:
             status["실패"] += 1
