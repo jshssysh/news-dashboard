@@ -1,31 +1,41 @@
 {
- "실행": "2026-12-16 09:33",
+ "실행": "2026-12-16 09:54",
  "대상": 468,
- "받음": 0,
- "실패": 5,
- "회의있는법안": 0,
+ "받음": 468,
+ "실패": 0,
+ "회의있는법안": 367,
+ "응답별": {
+  "400/session": 101,
+  "200/post": 367
+ },
  "예시": [
   {
    "의안번호": "2223922",
    "status": 400,
+   "how": "session",
    "length": 12,
-   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
    "text": "Bad Request."
   },
   {
    "의안번호": "2223889",
    "status": 400,
+   "how": "session",
    "length": 12,
-   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
    "text": "Bad Request."
   },
   {
    "의안번호": "2223855",
    "status": 400,
+   "how": "session",
    "length": 12,
-   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
    "text": "Bad Request."
   }
  ],
- "2205521": null
+ "2205521": {
+  "행": 5,
+  "status": 200,
+  "how": "post",
+  "length": 17082,
+  "text": " 회의정보 도움말 용어사전 --> 정무위원회 회의정보 회의명 회의일 회의결과 회의록 제422회 국회(임시회) 제1차 전체회의 2025-02-18 상정/제안설명/검토보고/대체토론/소위회부 회의록뷰어 회의정보 PDF 제439회 국회(정기회) 제2차 법안심사제1소위 2026-09-15 상정/축조심사 회의록뷰어 회의정보 PDF 제439회 국회(정기회) 제3차 소위회의 2026-11-17 상정/축조심사 회의록뷰어 회의정보 PDF 제439회 국회(정기회) 제4차 소위회의 2026-11-24 상정/축조심사 회의록뷰어 회의정보 PDF 제439회 국회(정기회) 제5차 소위회의 2026-12-08 상정/축조심사/의결(대안반영폐기) 회의록뷰어 회의정보 PDF 창닫기 "
+ }
 }
