@@ -105,11 +105,21 @@ PROMO_COUNT = re.compile(r"\d{2,}\s?(곳|개사|개\s?기업)(?!\s?중)")
 PROMO_ONE_COMPANY = re.compile(r"^\s*[^,…\[\]'\"‘“]{1,20},")
 
 
+PUBLIC_SAFETY_PR = re.compile(r"공공\s?(건설|공사)\S*\s?안전(관리)?|안전관리\s?수준\s?평가|동절기\s?(공사|시공)\s?중지"
+                              r"|겨울철\s?건설현장|건설현장.{0,10}(한랭질환|안전\s?점검)")
+PUBLIC_SAFETY_PR_KEEP = re.compile(r"사망|숨져|숨진|사고|붕괴|추락|중대재해|과징금|영업정지|처벌|기소")
+
+
 def promo_cap(title, category):
     """홍보성 기사면 화면 점수 상한, 아니면 None. 인사는 뺀다."""
     if category == "인사":
         return None
     t = str(title or "")
+    # 공공 건설현장 안전관리 평가 발표·지자체 동절기 공사중지·현장 안전점검 안내(2026-12-16).
+    # 새 노동 검색어로 들어와 13건이 6점으로 노동 탭에 올랐다. '미흡·낙제·최하위'가 제목에 있어
+    # 아래 PROMO_KEEP에 걸리므로 그보다 먼저 본다. 사고·처벌 기사는 남긴다.
+    if PUBLIC_SAFETY_PR.search(t) and not PUBLIC_SAFETY_PR_KEEP.search(t):
+        return 5
     if PROMO_KEEP.search(t) or (PROMO_COUNT.search(t) and not PROMO_ONE_COMPANY.match(t)):
         return None
     for pat, cap in PROMO_CAPS:
