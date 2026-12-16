@@ -1390,7 +1390,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="info-box">해당 날짜에 수집된 기사 데이터가 없습니다.</div>
   </div>
 
-  <div class="generated-note">생성 시각: 2026-12-16 10:40</div>
+  <div class="generated-note">생성 시각: 2026-12-16 12:39</div>
 </div>
 
 <!-- 장바구니 "내보내기" 모달 - 팝업 창(window.open) 대신 같은 페이지 안에
@@ -3349,6 +3349,7 @@ const BILL_STAGE_HELP = {
 };
 const BILL_RESULT_HELP = {
   '심사중': '이 단계에서 아직 결과가 나지 않음',
+  '소위 의결': '소위원회에서 의결됐고 상임위 전체회의 의결을 기다리는 중(상법·자본시장법·공정거래 분야만 회의 이력을 받아 구분)',
   '원안가결': '낸 내용 그대로 통과',
   '수정가결': '일부 고쳐서 통과',
   '대안가결': '위원회가 비슷한 법안들을 합쳐 만든 대안이 통과',
@@ -3373,7 +3374,7 @@ function setChipHelp(id, texts) {
   if (el) el.innerHTML = texts.filter(Boolean).map(t => `<div>${escHtml(t)}</div>`).join('');
 }
 
-const RESULT_ORDER = ["심사중", "원안가결", "수정가결", "대안반영가결", "대안반영폐기", "철회", "폐기", "부결", "정부이송", "공포"];
+const RESULT_ORDER = ["심사중", "소위 의결", "원안가결", "수정가결", "대안반영가결", "대안반영폐기", "철회", "폐기", "부결", "정부이송", "공포"];
 function resultRank(v) {
   const idx = RESULT_ORDER.indexOf(v);
   return idx === -1 ? RESULT_ORDER.length : idx;
@@ -3405,7 +3406,8 @@ function billAsOf(b, d) {
     else { stage = '법사위 심사'; result = lawResult; }
   } else if (lawDt) { stage = '법사위 심사'; result = '심사중'; }
   else if (committeeResult) { stage = '상임위 심사'; result = committeeResult; }
-  else if (committeeDoneDt || committeeDt) { stage = '상임위 심사'; result = '심사중'; }
+  // 소위에서 의결됐고 전체회의 결과가 아직 없으면 "소위 의결"(generate_html.py가 subDecidedDt를 채움)
+  else if (committeeDoneDt || committeeDt) { stage = '상임위 심사'; result = on(b.subDecidedDt) ? '소위 의결' : '심사중'; }
   else { stage = '입안 및 발의'; result = '심사중'; }
   if (stage === b.stage && result === b.result && committeeDt === (b.committeeDt || null)
       && committeeDoneDt === (b.committeeDoneDt || null) && lawDt === (b.lawDt || null)
@@ -3440,7 +3442,8 @@ function billView() {
 // 주석 참고) 법사위처리일로 대신한다.
 function billStageEventDate(b, stage) {
   if (stage === '입안 및 발의') return b.proposeDate || null;
-  if (stage === '상임위 심사') return b.committeeDoneDt || b.committeeDt || null;
+  // 소위 의결(전체회의 전) 법안은 소위 의결일 - 회부일은 대개 오래전이라 기간에 안 잡혔다.
+  if (stage === '상임위 심사') return b.committeeDoneDt || (b.result === '소위 의결' && b.subDecidedDt) || b.committeeDt || null;
   if (stage === '법사위 심사') return b.lawDoneDt || b.lawDt || null;
   if (stage === '본회의 의결') return b.lawDoneDt || null;
   if (stage === '공포') return b.announceDt || b.plenaryDt || null;
@@ -3478,7 +3481,7 @@ function billStageResult(b, stage) {
   // 그 단계 결과 필드가 비어있으면 아직 심사가 안 끝난 것(committeeDt는 있는데
   // committeeResult가 없는 경우 등) - "심사중"이라는 구체적 문구로 채워야
   // RESULT_ORDER("심사중"이 첫 항목)에도 맞고, 그리드에 null이 그대로 찍히지 않는다.
-  if (stage === '상임위 심사') return b.committeeResult || '심사중';
+  if (stage === '상임위 심사') return b.committeeResult || (b.result === '소위 의결' ? '소위 의결' : '심사중');
   if (stage === '법사위 심사') return b.lawResult || '심사중';
   if (stage === '본회의 의결') return b.result || '심사중'; // 본회의 전용 결과 필드가 따로 없어 전체 결과를 그대로 씀
   if (stage === '공포') return b.result || '정부이송';
