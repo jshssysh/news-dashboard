@@ -938,29 +938,20 @@ LIKMS_BILL_DETAIL_URL = "https://likms.assembly.go.kr/bill/billDetail.do"
 
 
 def fetch_bill_meetings(bill_id, diag=None, session=None):
-    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 없거나 국회가 400을 주면 [].
-    점검(probe_assembly_api.py)에서 표를 받은 두 방식을 차례로 쓴다:
-    1) 헤더 없이 POST billId, 2) 400이면 의안 상세 화면을 먼저 열어 세션·CSRF 토큰을 받고 다시 POST.
-    처음엔 GET(그다음 Referer만 붙인 POST)으로 넣었다가 최근 법안 5건이 연달아 400 Bad Request라
-    "접속 실패 5건"으로 멈춰 이력이 하나도 안 쌓였다(2026-12-16, bill_meetings_status.json).
-    diag(dict)를 주면 응답 상태·길이·앞부분과 성공한 방식을 담는다."""
-    sess = session or requests
+    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 없으면 [].
+    헤더 없이 POST billId로 묻는다(probe_assembly_api.py 점검에서 확인한 방식). 처음엔 GET,
+    그다음 Referer만 붙인 POST로 넣었다가 최근 법안 5건이 연달아 400이라 "접속 실패 5건"으로
+    멈춰 이력이 하나도 안 쌓였다. 2026-12-16 실행에서 468건 중 367건은 200, 101건은 400이었고
+    400은 세션·CSRF를 붙여 다시 물어도 그대로였다 - 아직 회의가 없는 법안이라 회의 없음([])으로 본다.
+    diag(dict)를 주면 응답 상태·길이·앞부분을 담는다."""
     try:
-        res = sess.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30)
-        how = "post"
-        if res.status_code == 400 and session is not None:
-            page = session.get(LIKMS_BILL_DETAIL_URL, params={"billId": bill_id}, timeout=30).text
-            m = re.search(r'name="_csrf" content="([^"]+)"', page)
-            res = session.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30, headers={
-                "X-Requested-With": "XMLHttpRequest", "X-CSRF-TOKEN": m.group(1) if m else "",
-                "Referer": f"{LIKMS_BILL_DETAIL_URL}?billId={bill_id}"})
-            how = "session"
+        res = (session or requests).post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30)
         if diag is not None:
             body = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", res.text)
-            diag.update({"status": res.status_code, "how": how, "length": len(res.text),
+            diag.update({"status": res.status_code, "length": len(res.text),
                          "text": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:600]})
         if res.status_code == 400:
-            return []  # 회의가 없는 법안에서 나는지 아직 모른다 - 상태 파일의 "400" 건수로 본다
+            return []
         if res.status_code != 200:
             print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}: {res.text[:200]!r}")
             return None
@@ -970,6 +961,29 @@ def fetch_bill_meetings(bill_id, diag=None, session=None):
         if diag is not None:
             diag["error"] = f"{type(e).__name__}: {e}"[:300]
         return None
+
+
+MEETING_LOG_DAYS = 14
+
+
+def _drop_backfilled_meeting_logs():
+    """bill_status_log.csv의 "소관위회의" 줄 가운데 회의일이 감지일시보다 MEETING_LOG_DAYS일 넘게
+    앞선 것을 지운다. 첫 수집(2026-12-16 09:54)에서 빈 머리글 파일을 이전 이력으로 보는 바람에
+    예전 회의 535건이 그날 일어난 일처럼 찍혔다 - 주간·월간 변동을 이 파일에서 뽑으므로 걷어낸다.
+    지울 게 없으면 파일을 건드리지 않는다."""
+    if not os.path.exists(BILL_STATUS_LOG_PATH):
+        return
+    try:
+        df = pd.read_csv(BILL_STATUS_LOG_PATH, dtype=str, encoding="utf-8-sig").fillna("")
+    except Exception as e:
+        print(f"[변동 로그 정리 - 읽기 실패] {e}")
+        return
+    meet_day = df["새상태"].str[:10]
+    seen_day = pd.to_datetime(df["감지일시"].str[:10], format="%Y-%m-%d", errors="coerce")
+    old = (df["구분"] == "소관위회의") & (pd.to_datetime(meet_day, format="%Y-%m-%d", errors="coerce") < seen_day - pd.Timedelta(days=MEETING_LOG_DAYS))
+    if old.any():
+        df[~old].to_csv(BILL_STATUS_LOG_PATH, index=False, encoding="utf-8-sig")
+        print(f"[변동 로그 정리] 예전 회의를 새로 감지한 것처럼 찍힌 소관위회의 {int(old.sum())}줄을 지웠습니다.")
 
 
 def _write_meetings_status(status):
@@ -1001,6 +1015,8 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
                and not any(w in (b["처리결과"] or "") for w in ("폐기", "철회", "부결"))]
     print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(targets)}건 조회")
     current = dict(prev)
+    log_cutoff = (datetime.strptime(now_str[:10], "%Y-%m-%d") - timedelta(days=MEETING_LOG_DAYS)).strftime("%Y-%m-%d")
+    _drop_backfilled_meeting_logs()
     entries, fails, got = [], 0, 0
     status = {"실행": now_str, "대상": len(targets), "받음": 0, "실패": 0, "회의있는법안": 0,
               "응답별": {}, "예시": [], "2205521": None}
@@ -1008,7 +1024,7 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
     for b in targets:
         diag = {}
         rows = fetch_bill_meetings(b["의안ID"], diag, session)
-        key = f'{diag.get("status", "예외")}/{diag.get("how", "-")}'
+        key = str(diag.get("status", "예외"))
         status["응답별"][key] = status["응답별"].get(key, 0) + 1
         time.sleep(0.3)
         if rows is None:
@@ -1031,7 +1047,9 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
         old_keys = {(r["회의일"], r["회의명"], r["회의결과"]) for r in prev.get(b["의안ID"], [])}
         if had_file:
             for r in rows:
-                if (r["회의일"], r["회의명"], r["회의결과"]) not in old_keys:
+                # 처음 받는 이력(대상이 새로 늘었을 때 포함)을 전부 "새 회의"로 찍지 않도록
+                # 감지 시점 기준 최근 MEETING_LOG_DAYS일 안의 회의만 남긴다.
+                if (r["회의일"], r["회의명"], r["회의결과"]) not in old_keys and r["회의일"] >= log_cutoff:
                     entries.append({
                         "감지일시": now_str, "구분": "소관위회의", "의안ID": b["의안ID"], "의안번호": b["의안번호"],
                         "법안명": b["법안명"], "소관위원회": r["위원회"] or b["소관위원회"], "이전상태": "",
