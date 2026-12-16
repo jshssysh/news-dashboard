@@ -24,12 +24,14 @@ h1 { font-size:1.2rem; margin:0 0 4px; }
 .chip.on { border-color:var(--accent); font-weight:700; }
 .chip small { opacity:.7; }
 .count { color:var(--muted); font-size:.82rem; margin:4px 0 6px; }
-.wrap { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
+/* 표 상자를 화면 높이에 맞춰, 좌우 스크롤 막대가 표 맨 아래가 아니라 화면 아래에 늘 보이게 한다.
+   상자 안에서 세로로도 스크롤되므로 제목 줄(th sticky)도 위에 붙어 있다. */
+.wrap { overflow:auto; max-height:calc(100vh - 32px); border:1px solid var(--line); border-radius:8px; }
 table { border-collapse:collapse; width:100%; min-width:1900px; }
 td { white-space:nowrap; }
 td.name, td.gist, tr.detail td { white-space:normal; }
 th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
-th { position:sticky; top:0; background:var(--card); cursor:pointer; white-space:nowrap; font-size:.82rem; user-select:none; }
+th { position:sticky; top:0; z-index:1; background:var(--card); cursor:pointer; white-space:nowrap; font-size:.82rem; user-select:none; }
 th.sorted::after { content:" ▲"; font-size:.7em; }
 th.sorted.desc::after { content:" ▼"; }
 tr.row { cursor:pointer; }
@@ -49,7 +51,7 @@ tr.detail td { background:var(--card); }
 </head>
 <body>
 <h1>상법·자본시장법 법안 (제22대 국회)</h1>
-<div class="sub">제목을 눌러 정렬하고, 행(또는 ▸ 제안이유 보기)을 누르면 제안이유 전문이 펼쳐집니다. 국회 의안정보시스템 자료 기준 · 생성 2026-12-16 08:00 · <a href="index.html">대시보드로</a></div>
+<div class="sub">제목을 눌러 정렬하고, 행(또는 ▸ 제안이유 보기)을 누르면 제안이유 전문이 펼쳐집니다. 국회 의안정보시스템 자료 기준 · 생성 2026-12-16 08:45 · <a href="index.html">대시보드로</a></div>
 <div class="stats" id="stats"></div>
 <div class="filters">
   <select id="fLaw"><option value="">법 전체</option></select>
