@@ -1,0 +1,31 @@
+{
+ "실행": "2026-12-16 09:33",
+ "대상": 468,
+ "받음": 0,
+ "실패": 5,
+ "회의있는법안": 0,
+ "예시": [
+  {
+   "의안번호": "2223922",
+   "status": 400,
+   "length": 12,
+   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
+   "text": "Bad Request."
+  },
+  {
+   "의안번호": "2223889",
+   "status": 400,
+   "length": 12,
+   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
+   "text": "Bad Request."
+  },
+  {
+   "의안번호": "2223855",
+   "status": 400,
+   "length": 12,
+   "url": "https://likms.assembly.go.kr/bill/bi/bill/detail/confInfoList.do",
+   "text": "Bad Request."
+  }
+ ],
+ "2205521": null
+}
