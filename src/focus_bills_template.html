@@ -153,7 +153,7 @@ function renderIssues() {
 function renderStats() {
   const by = (fn) => rows.reduce((m, r) => (m[fn(r)] = (m[fn(r)] || 0) + 1, m), {});
   const laws = by(r => r.law), results = by(r => r.result), withText = rows.filter(r => r.reason).length;
-  const tiles = [['전체', rows.length], ...Object.entries(laws), ['심사중', results['심사중'] || 0], ['공포', results['공포'] || 0], ['대안반영폐기', results['대안반영폐기'] || 0], ['소위 의결', rows.filter(r => r.result === '심사중' && (r.meetings || []).some(m => /소위/.test(m.name) && /의결/.test(m.result))).length], ['제안이유 수집', `${withText}/${rows.length}`]];
+  const tiles = [['전체', rows.length], ...Object.entries(laws), ['심사중', results['심사중'] || 0], ['공포', results['공포'] || 0], ['대안반영폐기', results['대안반영폐기'] || 0], ['소위 의결', results['소위 의결'] || 0], ['제안이유 수집', `${withText}/${rows.length}`]];
   document.getElementById('stats').innerHTML = tiles.map(([k, v]) => `<div class="stat"><b>${typeof v === 'number' ? v.toLocaleString('ko-KR') : v}</b><span>${esc(k)}</span></div>`).join('');
 }
 document.getElementById('head').addEventListener('click', e => { const th = e.target.closest('th'); if (!th) return;

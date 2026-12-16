@@ -888,8 +888,25 @@ def load_bills():
         })
         # 소관위 회의 이력(소위 상정·축조심사·의결) - 상법·자본시장법·공정거래 분야 진행 중 법안만 있다.
         if meetings.get(records[-1]["id"]):
-            records[-1]["meetings"] = meetings[records[-1]["id"]]
+            rec = records[-1]
+            rec["meetings"] = meetings[rec["id"]]
+            # 소위에서 의결됐는데 상임위 전체회의 결과가 아직 없으면 화면용 처리결과를 "소위 의결"로
+            # 한다(결과 필터·건수에 잡히게, 2026-12-16 사용자 요청). 단계는 그대로 상임위 심사.
+            # bill_list.csv의 처리결과(국회 API 값)는 바꾸지 않는다. 의원 카드 집계(bill_outcome_bucket)는
+            # "소위 의결"을 결과로 보지 않는다.
+            rec["subDecidedDt"] = sub_decided_date(rec["meetings"])
+            if rec["subDecidedDt"] and rec["stage"] == "상임위 심사" and rec["result"] == "심사중":
+                rec["result"] = SUB_DECIDED_RESULT
     return records
+
+
+SUB_DECIDED_RESULT = "소위 의결"
+
+
+def sub_decided_date(meetings):
+    """소관위 회의 이력에서 소위원회가 의결한 마지막 날(없으면 None). 전체회의의 "소위심사보고"는 뺀다."""
+    days = [m["date"] for m in meetings or [] if "소위" in (m.get("name") or "") and "의결" in (m.get("result") or "")]
+    return max(days) if days else None
 
 
 def _load_bill_meetings():
@@ -1221,7 +1238,7 @@ def bill_stage_as_of(bill, d):
     if cmt_result:
         return "상임위 심사", cmt_result
     if cmt_done or on("committeeDt"):
-        return "상임위 심사", "심사중"
+        return "상임위 심사", SUB_DECIDED_RESULT if on("subDecidedDt") else "심사중"
     return "입안 및 발의", "심사중"
 
 
