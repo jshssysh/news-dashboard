@@ -51,6 +51,7 @@ BILL_LIST = _p("data", "bills", "bill_list.csv")
 BILL_STATUS_LOG = _p("data", "bills", "bill_status_log.csv")
 BILL_TEXTS = _p("data", "bills", "bill_texts.csv")  # 상법·자본시장법 법안의 제안이유 원문(collect_bills.py)
 BILL_MEETINGS = _p("data", "bills", "bill_meetings.csv")  # 상법·자본시장법·공정거래 분야 법안의 소관위 회의 이력(소위 포함, collect_bills.py)
+BILL_MEETINGS_STATUS = _p("data", "bills", "bill_meetings_status.json")  # 위 수집의 실행 결과(받은 건수·실패 예시) - Actions 로그를 못 볼 때 확인용
 
 # 의원 (collect_bills.py가 의원 목록을, collect_member_news.py가 의원별 뉴스를 만든다)
 MEMBER_LIST = _p("data", "members", "member_list.csv")

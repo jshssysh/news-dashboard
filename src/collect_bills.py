@@ -934,13 +934,18 @@ def parse_conf_info(html):
     return rows
 
 
-def fetch_bill_meetings(bill_id):
-    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 아직 없으면 []."""
+def fetch_bill_meetings(bill_id, diag=None):
+    """의안 하나의 소관위 회의 이력. 접속 실패는 None, 회의가 아직 없으면 [].
+    diag(dict)를 주면 응답 상태·길이·앞부분을 담아 준다(bill_meetings_status.json 용)."""
     try:
         # 점검에서 응답을 확인한 방식은 POST(billId)다. 처음엔 GET으로 넣었는데 Actions에서
         # 첫 5건이 연달아 실패해 이력이 하나도 안 쌓였다(2026-12-15).
         res = requests.post(LIKMS_CONF_INFO_URL, data={"billId": bill_id}, timeout=30,
                             headers={"Referer": f"https://likms.assembly.go.kr/bill/billDetail.do?billId={bill_id}"})
+        if diag is not None:
+            body = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", res.text)
+            diag.update({"status": res.status_code, "length": len(res.text), "url": res.url,
+                         "text": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))[:600]})
         if res.status_code != 200:
             print(f"[소관위 회의정보 HTTP {res.status_code}] {bill_id}: {res.text[:200]!r}")
             return None
@@ -950,7 +955,17 @@ def fetch_bill_meetings(bill_id):
         return rows
     except Exception as e:
         print(f"[소관위 회의정보 예외] {bill_id}: {e}")
+        if diag is not None:
+            diag["error"] = f"{type(e).__name__}: {e}"[:300]
         return None
+
+
+def _write_meetings_status(status):
+    try:
+        with open(paths.BILL_MEETINGS_STATUS, "w", encoding="utf-8") as f:
+            json.dump(status, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"[bill_meetings_status.json 쓰기 실패] {e}")
 
 
 def collect_focus_bill_meetings(bills, now_str, keywords=()):
@@ -975,9 +990,20 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
     print(f"[소관위 회의정보] 상법·자본시장법·공정거래 분야 진행 중 {len(targets)}건 조회")
     current = dict(prev)
     entries, fails, got = [], 0, 0
+    status = {"실행": now_str, "대상": len(targets), "받음": 0, "실패": 0, "회의있는법안": 0, "예시": [],
+              "2205521": None}
     for b in targets:
-        rows = fetch_bill_meetings(b["의안ID"])
+        diag = {}
+        rows = fetch_bill_meetings(b["의안ID"], diag)
         time.sleep(0.3)
+        if rows is None:
+            status["실패"] += 1
+        elif rows:
+            status["회의있는법안"] += 1
+        if (rows is None or not rows) and len(status["예시"]) < 3:
+            status["예시"].append({"의안번호": b["의안번호"], **diag})
+        if str(b["의안번호"]) == "2205521":
+            status["2205521"] = {"행": len(rows or []), **diag}
         if rows is None:
             fails += 1
             if fails >= 5:
@@ -998,6 +1024,8 @@ def collect_focus_bill_meetings(bills, now_str, keywords=()):
                     })
         if rows or b["의안ID"] in current:
             current[b["의안ID"]] = rows
+    status["받음"] = got
+    _write_meetings_status(status)
     out = [r for rows in current.values() for r in rows]
     pd.DataFrame(out, columns=BILL_MEETINGS_COLUMNS).to_csv(BILL_MEETINGS_PATH, index=False, encoding="utf-8-sig")
     print(f"[소관위 회의정보] {got}건 받음, 회의 {len(out)}줄 -> {BILL_MEETINGS_PATH}")
@@ -1199,6 +1227,7 @@ def main():
     except Exception:
         print("[소관위 회의정보] 수집 중 오류 - 법안 목록은 그대로 저장됐습니다.")
         traceback.print_exc()
+        _write_meetings_status({"실행": now_str, "오류": traceback.format_exc()[-1500:]})
 
 
 if __name__ == "__main__":
