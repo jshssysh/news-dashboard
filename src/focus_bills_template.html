@@ -24,9 +24,11 @@ h1 { font-size:1.2rem; margin:0 0 4px; }
 .chip.on { border-color:var(--accent); font-weight:700; }
 .chip small { opacity:.7; }
 .count { color:var(--muted); font-size:.82rem; margin:4px 0 6px; }
-/* 표 상자를 화면 높이에 맞춰, 좌우 스크롤 막대가 표 맨 아래가 아니라 화면 아래에 늘 보이게 한다.
-   상자 안에서 세로로도 스크롤되므로 제목 줄(th sticky)도 위에 붙어 있다. */
-.wrap { overflow:auto; max-height:calc(100vh - 32px); border:1px solid var(--line); border-radius:8px; }
+/* 표 상자를 화면 높이에 맞춘다. 상자 안에서 세로로 스크롤되므로 제목 줄(th sticky)이 위에 붙어 있다.
+   좌우 스크롤 막대를 표 위(.hbar)에도 하나 더 두고, 표 아래 막대와 같이 움직이게 한다. */
+.wrap { overflow:auto; max-height:calc(100vh - 50px); border:1px solid var(--line); border-radius:0 0 8px 8px; }
+.hbar { overflow-x:auto; overflow-y:hidden; border:1px solid var(--line); border-bottom:0; border-radius:8px 8px 0 0; background:var(--card); }
+.hbar div { height:1px; }
 table { border-collapse:collapse; width:100%; min-width:1900px; }
 td { white-space:nowrap; }
 td.name, td.gist, tr.detail td { white-space:normal; }
@@ -63,7 +65,8 @@ tr.detail td { background:var(--card); }
 </div>
 <div class="issues" id="issues"></div>
 <div class="tools"><span class="count" id="count"></span><button id="expandAll">제안이유 전체 펼치기</button></div>
-<div class="wrap"><table id="tbl"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
+<div class="hbar" id="hbar"><div id="hbarIn"></div></div>
+<div class="wrap" id="wrap"><table id="tbl"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
 <script>
 const DATA = __DATA_JSON__;
 const STAGE_RANK = { '입안 및 발의': 0, '상임위 심사': 1, '법사위 심사': 2, '본회의 의결': 3, '공포': 4 };
@@ -164,6 +167,15 @@ document.getElementById('expandAll').addEventListener('click', e => {
   e.target.textContent = allOpen ? '제안이유 전체 접기' : '제안이유 전체 펼치기';
 });
 renderStats(); renderIssues(); render();
+{ // 표 위 좌우 스크롤 막대: 폭을 표에 맞추고, 둘 중 하나를 움직이면 다른 쪽도 따라간다.
+  const bar = document.getElementById('hbar'), barIn = document.getElementById('hbarIn'), wrap = document.getElementById('wrap');
+  const fit = () => { barIn.style.width = wrap.scrollWidth + 'px'; bar.style.display = wrap.scrollWidth > wrap.clientWidth ? '' : 'none'; };
+  let lock = false;
+  const sync = (from, to) => () => { if (lock) { lock = false; return; } if (to.scrollLeft !== from.scrollLeft) { lock = true; to.scrollLeft = from.scrollLeft; } };
+  bar.addEventListener('scroll', sync(bar, wrap)); wrap.addEventListener('scroll', sync(wrap, bar));
+  const hbarObs = new ResizeObserver(fit); hbarObs.observe(wrap); hbarObs.observe(document.getElementById('tbl'));
+  fit();
+}
 </script>
 </body>
 </html>
