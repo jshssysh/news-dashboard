@@ -22,6 +22,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip().replace('"', '').r
 
 # 개발/UI 테스트용: true면 Gemini 분석을 건너뛰고 수집만 해서 저장 (빠르고 무료)
 SKIP_AI_ANALYSIS = os.environ.get("SKIP_AI_ANALYSIS", "").strip().lower() == "true"
+# 지난 기사 다시 받기(워크플로 입력 news_backfill_since, 예: 2026-12-03). 값이 있으면 평소 24시간 수집 대신
+# 상시 모니터링 주제(config/watch_topics.csv) 검색어만 그 날짜부터 다시 찾는다(main()의 다시 받기 주석).
+NEWS_BACKFILL_SINCE = os.environ.get("NEWS_BACKFILL_SINCE", "").strip()
 
 # GitHub Actions 러너는 UTC로 동작하므로, 날짜/시각은 항상 한국시간(KST) 기준으로 명시해서 사용한다
 KST = timezone(timedelta(hours=9))
@@ -225,10 +228,12 @@ def press_display_name(known_press, link):
     except Exception:
         return "미상"
 
-def get_naver_news_24h(keyword):
+def get_naver_news_24h(keyword, since=None):
+    """since(KST datetime)를 주면 24시간 대신 그 시각 이후 기사를 찾는다(지난 기사 다시 받기).
+    네이버는 검색어 하나당 최신순 1,000건까지만 주므로 그보다 많으면 오래된 쪽이 빠진다."""
     valid_items = []
     headers = {"X-Naver-Client-Id": NAVER_CLIENT_ID, "X-Naver-Client-Secret": NAVER_CLIENT_SECRET}
-    time_threshold = datetime.now(KST) - timedelta(hours=24)
+    time_threshold = since or (datetime.now(KST) - timedelta(hours=24))
     start = 1
     
     while start <= 1000:
@@ -2679,11 +2684,30 @@ def main():
     skipped_already_analyzed = 0
     kw_seen = {}  # 검색어별 '이미 분석돼 건너뜀' 건수(save_keyword_stats)
 
-    for keyword, category in KEYWORDS.items():
-        articles = get_naver_news_24h(keyword)
+    # 지난 기사 다시 받기: 상시 모니터링 주제 검색어(검색어 자체가 watch_topics 패턴에 맞는 것)만
+    # 그 날짜부터 찾고, 제목·설명이 패턴에 맞는 기사만 분석한다(다른 기사로 Gemini 한도를 쓰지 않게).
+    # 수집일자는 실행 시각이 아니라 발행 시각으로 적는다 - 화면이 수집일자로 날짜를 나누므로
+    # 그대로 두면 지난 기사 수백 건이 전부 오늘 수집분으로 보인다.
+    backfill_since = None
+    keywords_to_search = KEYWORDS
+    if NEWS_BACKFILL_SINCE:
+        try:
+            backfill_since = datetime.strptime(NEWS_BACKFILL_SINCE, "%Y-%m-%d").replace(tzinfo=KST)
+        except ValueError:
+            print(f"[지난 기사 다시 받기] 날짜 형식이 아님(예: 2026-12-03): {NEWS_BACKFILL_SINCE!r} → 중단")
+            return
+        keywords_to_search = {k: c for k, c in KEYWORDS.items() if WATCH_PATTERN is not None and WATCH_PATTERN.search(k)}
+        print(f"[지난 기사 다시 받기] {NEWS_BACKFILL_SINCE}부터, 검색어 {len(keywords_to_search)}개: {', '.join(keywords_to_search)}")
+        if not keywords_to_search:
+            return
+
+    for keyword, category in keywords_to_search.items():
+        articles = get_naver_news_24h(keyword, since=backfill_since)
         for item in articles:
             link = item["originallink"] if item["originallink"] else item["link"]
             if link in seen_links or is_excluded_link(link): continue
+            if backfill_since and not is_watch_topic({"title": clean_text(item["title"]), "description": clean_text(item["description"])}):
+                continue
             seen_links.add(link)
 
             # 기존 분석 결과가 그대로 남아 있으므로(저장 시 병합됨) 여기서 빠져도 유실되지 않는다
@@ -2705,7 +2729,8 @@ def main():
             article_data = {
                 "idx": idx, "category": category, "keyword": keyword,
                 "title": title, "norm_t": norm_t, "description": desc, "link": link,
-                "known_press": extract_press_from_link(link), "today_str": today_str,
+                "known_press": extract_press_from_link(link),
+                "today_str": (pub_date or today_str) if backfill_since else today_str,
                 "pub_date": pub_date
             }
             all_articles.append(article_data)
@@ -2738,7 +2763,7 @@ def main():
             idx += 1
         if manual_links:
             print(f"[수동 판정 반영] 아직 실패로 남은 기사 {len(manual_links)}건을 수동 판정 값으로 채움")
-    if not SKIP_AI_ANALYSIS:
+    if not SKIP_AI_ANALYSIS and not backfill_since:  # 다시 받기 실행에서는 한도를 아끼려고 재분석하지 않는다
         for article_data in load_failed_for_retry(seen_links | set(manual)):
             article_data["idx"] = idx
             all_articles.append(article_data)

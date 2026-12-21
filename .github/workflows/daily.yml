@@ -58,6 +58,11 @@ on:
         required: false
         type: string
         default: ''
+      news_backfill_since:
+        description: '[뉴스 지난 기사 다시 받기 날짜] 평소엔 비워 두세요. 예: 2026-12-03 을 넣고 skip_news는 체크하지 않으면, 상시 모니터링 주제(config/watch_topics.csv, 지금은 자대위) 검색어만 그 날짜부터 다시 찾아 분석함 (평소 24시간 수집은 이번 실행에서 안 함)'
+        required: false
+        type: string
+        default: ''
 
 jobs:
   build:
@@ -96,6 +101,7 @@ jobs:
           NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
           NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           SKIP_AI_ANALYSIS: ${{ github.event.inputs.skip_ai }}
+          NEWS_BACKFILL_SINCE: ${{ github.event.inputs.news_backfill_since }}
           # Gemini가 모두 실패한 호출만 Workers AI로 넘긴다(src/gemini_client.py). 배포용 토큰에
           # Workers AI 권한이 없으면 CLOUDFLARE_AI_TOKEN Secret을 따로 만들어 넣는다(없으면 이 토큰을 씀).
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
