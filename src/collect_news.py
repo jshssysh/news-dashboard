@@ -739,6 +739,34 @@ REJECTED_NEWS_PATH = paths.REJECTED_NEWS
 REJECTED_NEWS_RETENTION_DAYS = 14
 
 
+def load_watch_pattern():
+    """config/watch_topics.csv(상시 모니터링 주제)의 패턴을 하나로 합친다. 맞는 기사는 관련도가
+    5점 미만이어도 버리지 않는다(2026-12-21: 자대위 위원 발언 기사는 무조건 올려 달라는 요청).
+    화면에서 칩으로 모으는 것은 generate_html.apply_watch_topics가 한다."""
+    try:
+        wdf = pd.read_csv(paths.WATCH_TOPICS, dtype=str, keep_default_na=False, encoding='utf-8-sig')
+    except Exception:
+        return None
+    parts = []
+    for pat in wdf.get('패턴', []):
+        try:
+            if pat:
+                re.compile(pat)
+                parts.append(f"(?:{pat})")
+        except re.error as e:
+            print(f"[모니터링 주제 패턴 오류 - 건너뜀] {e}")
+    return re.compile('|'.join(parts)) if parts else None
+
+
+WATCH_PATTERN = load_watch_pattern()
+
+
+def is_watch_topic(item):
+    if WATCH_PATTERN is None:
+        return False
+    return bool(WATCH_PATTERN.search(f"{item.get('title', '')} {item.get('description', '')}"))
+
+
 def save_rejected_news(rejected):
     try:
         new_df = pd.DataFrame(rejected, columns=["수집일자", "분야", "제목", "설명", "관련도", "기사링크", "발행일시", "검색어"])
@@ -2841,7 +2869,7 @@ def main():
             if item.get("manual"):
                 m_score, m_issue, m_sent, m_cat = item["manual"]
                 category = m_cat or item["category"]
-                if m_score < 5:
+                if m_score < 5 and not is_watch_topic(item):
                     rejected.append({
                         "수집일자": item["today_str"], "분야": category,
                         "제목": item["title"], "설명": item["description"][:ANALYZE_DESCRIPTION_CHARS],
@@ -2860,7 +2888,7 @@ def main():
             if norm_t in analyzed_results:
                 score, group_title, summary, sentiment, category = analyzed_results[norm_t]
                 # 기술적 분석 실패("판단 실패")는 항상 노출하고, 저관련도(score<5)만 걸러낸다
-                if sentiment != "판단 실패" and score < 5:
+                if sentiment != "판단 실패" and score < 5 and not is_watch_topic(item):
                     rejected.append({
                         "수집일자": item["today_str"], "분야": category or item["category"],
                         "제목": item["title"], "설명": item["description"][:ANALYZE_DESCRIPTION_CHARS],
