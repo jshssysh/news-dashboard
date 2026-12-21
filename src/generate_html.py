@@ -292,9 +292,11 @@ def load_data():
 
     df = apply_issue_merge_rules(df)
     df = cap_unmatched_singletons(df)
+    df, watch_cats = apply_watch_topics(df)
 
     issue_max = df.groupby('대표이슈')['중요도'].transform('max')
-    exempt = (df['분야'] == '인사') | (df['논조'] == '판단 실패') | df['대표이슈'].isna()
+    # 상시 모니터링 주제(watch_topics.csv)는 점수가 낮아도 빠짐없이 보여 준다
+    exempt = (df['분야'] == '인사') | (df['논조'] == '판단 실패') | df['대표이슈'].isna() | df['분야'].isin(watch_cats)
     df = df[exempt | (issue_max >= DISPLAY_MIN_ISSUE_SCORE)]
 
     # 여러 당사자 기사가 묶인 이슈는 collect_news.py가 지은 공통 이름으로 보여 준다(issue_display_names.csv).
@@ -348,6 +350,55 @@ def apply_issue_merge_rules(df):
         if hit.any():
             df.loc[hit, '대표이슈'] = target
     return df
+
+
+def load_watch_topics():
+    """config/watch_topics.csv: 상시 모니터링 주제(분야, 패턴). 2026-12-21 자본시장대전환위원회부터."""
+    path = paths.WATCH_TOPICS
+    if not os.path.exists(path):
+        return []
+    try:
+        wdf = pd.read_csv(path, dtype=str, keep_default_na=False, encoding='utf-8-sig')
+    except Exception as e:
+        print(f"[모니터링 주제 읽기 예외 - 건너뜀] {e}")
+        return []
+    topics = []
+    for _, r in wdf.iterrows():
+        try:
+            if r['분야'] and r['패턴']:
+                topics.append((r['분야'], re.compile(r['패턴'])))
+        except Exception as e:
+            print(f"[모니터링 주제 패턴 오류 - 이 줄 건너뜀] {r.get('분야')}: {e}")
+    return topics
+
+
+def apply_watch_topics(df):
+    """모니터링 주제에 해당하는 기사를 그 분야로 옮긴다(화면에만 반영, 데이터는 그대로).
+    AI가 매기는 분야는 날마다 흔들려 자대위 기사가 지배구조·상법으로 갈라졌으므로 패턴으로 정한다.
+    - 제목·AI요약이 패턴에 맞는 기사는 그 분야로 옮긴다.
+    - 이슈(카드)는 한 분야에만 있어야 칩 건수와 목록이 맞는다. 이슈 이름이 패턴에 맞거나
+      기사 절반 이상이 맞으면 그 이슈 기사 전부를 옮기고, 아니면 맞는 기사만
+      '자대위 · 원래 이슈' 카드로 떼어 낸다."""
+    topics = load_watch_topics()
+    if not topics or df.empty:
+        return df, []
+    df = df.copy()
+    text = df['제목'].fillna('') + ' ' + df['AI요약'].fillna('')
+    issue = df['대표이슈'].fillna('')
+    failed = (df['논조'] == '판단 실패') | df['대표이슈'].isna()
+    taken = pd.Series(False, index=df.index)
+    for cat, pat in topics:
+        hit = text.map(lambda t: bool(pat.search(t))) & ~taken
+        share = hit.groupby(issue).transform('mean')
+        whole = ~failed & ~taken & (issue.map(lambda t: bool(pat.search(t))) | (share >= 0.5))
+        whole_issue = whole.groupby(issue).transform('any') & ~failed & ~taken
+        split = hit & ~whole_issue & ~failed
+        df.loc[whole_issue | (hit & failed), '분야'] = cat
+        df.loc[split, '분야'] = cat
+        df.loc[split, '대표이슈'] = f"{cat} · " + issue[split]
+        taken |= whole_issue | hit
+        print(f"[모니터링 주제] {cat}: {int((whole_issue | hit).sum())}건")
+    return df, [c for c, _ in topics]
 
 
 def load_issue_display_names():
