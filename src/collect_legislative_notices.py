@@ -29,6 +29,7 @@ import requests
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 from collect_subordinate_laws import EXCLUDE_NAME_KEYWORDS, OTHER_MINISTRY_LAWS, _name_key
 
@@ -178,9 +179,10 @@ def main():
     # collect_subordinate_laws.py와 같은 입력(SUBORDINATE_LAWS_SKIP_WAIT)으로 06시대에만 돈다.
     skip_wait = os.environ.get("SUBORDINATE_LAWS_SKIP_WAIT", "").strip().lower() == "true"
     now = datetime.now(KST)
-    if not skip_wait and now.hour != 6:
+    started = collect_status.run_started()  # 단계가 아니라 실행 전체의 시작 시각
+    if not skip_wait and started.hour != 6:
         print(f"[입법예고 수집] 하루 1번(06시대)만 실행하도록 정해둬서, "
-              f"이번 실행({now.strftime('%a %H:%M')})은 건너뜁니다.")
+              f"이번 실행({started.strftime('%a %H:%M')})은 건너뜁니다.")
         return
 
     today = now.strftime("%Y-%m-%d")
@@ -189,9 +191,11 @@ def main():
         listed = fetch_list(cutoff)
     except Exception:
         print(f"[입법예고 목록 조회 실패] 기존 파일을 그대로 둡니다.\n{traceback.format_exc()}")
+        collect_status.fail("notices", "국민참여입법센터 접속 실패")
         return
     if not listed:
         print("[경고] 조회된 입법예고가 없습니다 - legislative_notice_list.csv를 덮어쓰지 않습니다.")
+        collect_status.fail("notices", "입법예고 목록을 읽지 못함(사이트 구조가 바뀌었을 수 있음)")
         return
 
     existing = load_existing()
@@ -210,6 +214,7 @@ def main():
                 fetched += 1
             except Exception:
                 print(f"[입법예고 본문 조회 실패] {r['예고제목']} ({r['예고ID']}):\n{traceback.format_exc()}")
+                collect_status.problem(f"{r['법령명']} 예고문 조회 실패")
             time.sleep(0.3)
         merged[r["예고ID"]] = {
             **r, "담당부서": dept, "개정요약": summary, "개정상세": detail,
@@ -222,7 +227,8 @@ def main():
     df.to_csv(LEGISLATIVE_NOTICE_LIST_PATH, index=False, encoding="utf-8-sig")
     print(f"[입법예고 수집 완료] 목록 {len(listed)}건 중 챙기는 부처·법령 {len(df)}건 "
           f"(본문 새로 조회 {fetched}건) -> {LEGISLATIVE_NOTICE_LIST_PATH}")
+    collect_status.done("notices")
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("notices", main)

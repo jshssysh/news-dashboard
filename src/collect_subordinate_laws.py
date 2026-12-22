@@ -62,6 +62,7 @@ import requests
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 LAW_API_OC = os.environ.get("LAW_GO_KR_OC", "").strip() or "test"
 KST = timezone(timedelta(hours=9))
@@ -225,6 +226,7 @@ def fetch_all_history(cutoff):
                           name_filter={key, key + "시행령", key + "시행규칙"})
         except Exception:
             print(f"[법령 목록 조회 실패] {law_name}:\n{traceback.format_exc()}")
+            collect_status.problem(f"{law_name} 이력 조회 실패")
         time.sleep(0.2)
     return by_mst
 
@@ -384,9 +386,10 @@ def main():
     # 지금 당장 돌리려면 SUBORDINATE_LAWS_SKIP_WAIT=true(daily.yml 입력으로 넘어옴).
     skip_wait = os.environ.get("SUBORDINATE_LAWS_SKIP_WAIT", "").strip().lower() == "true"
     now = datetime.now(KST)
-    if not skip_wait and now.hour != 6:
+    started = collect_status.run_started()  # 단계가 아니라 실행 전체의 시작 시각
+    if not skip_wait and started.hour != 6:
         print(f"[시행령·시행규칙 개정 수집] 하루 1번(06시대)만 실행하도록 정해둬서, "
-              f"이번 실행({now.strftime('%a %H:%M')})은 건너뜁니다.")
+              f"이번 실행({started.strftime('%a %H:%M')})은 건너뜁니다.")
         return
 
     if LAW_API_OC == "test":
@@ -397,9 +400,11 @@ def main():
         by_mst = fetch_all_history(cutoff)
     except Exception:
         print(f"[시행령·시행규칙 목록 조회 실패] 기존 파일을 그대로 둡니다.\n{traceback.format_exc()}")
+        collect_status.fail("sublaws", "법제처 접속 실패")
         return
     if not by_mst:
         print("[경고] 조회된 시행령·시행규칙 개정이 없습니다 - subordinate_law_list.csv를 덮어쓰지 않습니다.")
+        collect_status.fail("sublaws", "법제처에서 빈 목록을 받음")
         return
 
     cached = load_cached_details()
@@ -418,6 +423,7 @@ def main():
                 fetched += 1
             except Exception:
                 print(f"[개정이유 조회 실패] {e['법령명']} (MST {mst}):\n{traceback.format_exc()}")
+                collect_status.problem(f"{e['법령명']} 개정이유 조회 실패")
             time.sleep(0.2)
         if mst in cached_diffs:
             diffs[mst] = cached_diffs[mst]
@@ -428,6 +434,7 @@ def main():
                 diff_fetched += 1
             except Exception:
                 print(f"[신구법비교 조회 실패] {e['법령명']} (MST {mst}):\n{traceback.format_exc()}")
+                collect_status.problem(f"{e['법령명']} 신구법비교 조회 실패")
             time.sleep(0.2)
         rows.append({
             **e,
@@ -445,7 +452,8 @@ def main():
         json.dump(diffs, f, ensure_ascii=False, separators=(",", ":"))
     print(f"[법령 공포·시행 이력 수집 완료] {len(df)}건 (개정이유 새로 조회 {fetched}건, "
           f"신구법비교 새로 조회 {diff_fetched}건) -> {SUBORDINATE_LAW_LIST_PATH}, {SUBORDINATE_LAW_DIFFS_PATH}")
+    collect_status.done("sublaws")
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("sublaws", main)

@@ -56,6 +56,15 @@ button:active { transform: translateY(1px); }
 .app-title { font-size: 1.08em; font-weight: 800; letter-spacing: -0.3px; line-height: 1.18; }
 
 .top-stat-row { display: flex; gap: 12px; align-items: stretch; margin-bottom: 16px; }
+/* 분야별 마지막 수집 시각 - 정상이면 흐린 한 줄, 실패·지연이 있으면 주황 상자로 눈에 띄게. */
+.collect-status { font-size: 12px; line-height: 1.6; margin: -8px 2px 8px; color: var(--app-text); }
+.collect-status summary { cursor: pointer; opacity: 0.6; width: fit-content; }
+.collect-status.has-issue { border: 1px solid #e08a00; background: rgba(224,138,0,0.10); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; font-size: 13px; }
+.collect-status.has-issue summary { opacity: 1; width: auto; }
+.collect-status table { border-collapse: collapse; margin-top: 6px; }
+.collect-status td { padding: 2px 14px 2px 0; vertical-align: top; }
+.collect-status td:nth-child(-n+2) { white-space: nowrap; }
+.collect-status .cs-bad { font-weight: 700; }
 .tile-db { flex: 1.38 1 0; min-width: 0; }
 .tile-collect { flex: 1.3 1 0; min-width: 0; }
 .tile-law { flex: 1.92 1 0; min-width: 0; }
@@ -1049,6 +1058,7 @@ details.member-contact-line[open] .toggle-caret { transform: rotate(180deg); }
     <div class="tile-collect"><div class="stat-card" id="statCollect"></div></div>
     <div class="tile-law"><div class="stat-card" id="statLaw"></div></div>
   </div>
+  <details class="collect-status" id="collectStatus"></details>
 
   <div id="view-news" class="view">
     <hr class="thin">
@@ -1463,6 +1473,7 @@ let MEMBER_DATA = [];
 let WARNINGS_DATA = [];
 let allDates = [];
 const PERSONNEL_DATA = __PERSONNEL_DATA_JSON__;
+const COLLECT_STATUS = __COLLECT_STATUS_JSON__;
 // 상단 '입법 현황' 타일은 법안 목록을 받기 전에도 숫자가 떠야 해서 건수만 미리 받는다
 const BILL_STATS = __BILL_STATS_JSON__;
 // 뉴스 탭 날짜 이동에 맞춰 타일도 "그 날짜까지 발의된 법안" 누적치를 보여주기 위한
@@ -2197,6 +2208,34 @@ function renderTopTiles() {
 
   return { dr, groups, sentCounts };
 }
+
+// 분야별 수집 상태(generate_html.py load_collect_status). 수집에 실패해도 기존 자료가 그대로 보여서
+// 화면만으로는 알 수 없었다(2026-12-15·12-20). 늦어졌는지는 지금 시각으로 판정한다.
+function collectStatusOf(s, now) {
+  // 시각은 KST 문자열이라 시간대를 붙여 읽는다(다른 시간대 PC에서도 맞게).
+  const at = s.lastOk ? new Date(s.lastOk.replace(' ', 'T') + ':00+09:00') : null;
+  const late = !!at && (now - at) / 3600000 > s.maxHours;
+  const when = t => t ? t.slice(5).replace('-', '/') : '기록 없음';
+  if (s.state === 'fail') return { bad: true, when: when(s.lastOk), text: `${when(s.lastTry)} 수집 실패 - ${s.detail}` };
+  if (late) return { bad: true, when: when(s.lastOk), text: '예정된 수집이 안 됨' };
+  if (s.state === 'partial') return { bad: true, when: when(s.lastOk), text: `일부 빠짐 - ${s.detail}` };
+  return { bad: false, when: when(s.lastOk), text: s.lastOk ? (s.detail || '정상') : '다음 수집부터 기록' };
+}
+function renderCollectStatus() {
+  const box = document.getElementById('collectStatus');
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const now = new Date();
+  const rows = COLLECT_STATUS.map(s => ({ label: s.label, ...collectStatusOf(s, now) }));
+  const bad = rows.filter(r => r.bad);
+  box.classList.toggle('has-issue', bad.length > 0);
+  const head = bad.length
+    ? `<span class="cs-bad">수집 확인 필요: ${bad.map(r => `${esc(r.label)}(${esc(r.when)} 자료)`).join(', ')}</span>`
+    : `마지막 수집: ${rows.slice(0, 2).map(r => `${esc(r.label)} ${esc(r.when)}`).join(' · ')} · 나머지 보기`;
+  box.innerHTML = `<summary>${head}</summary><table>${rows.map(r =>
+    `<tr class="${r.bad ? 'cs-bad' : ''}"><td>${esc(r.label)}</td><td>${esc(r.when)}</td><td>${esc(r.text)}</td></tr>`).join('')}</table>`;
+}
+renderCollectStatus();
+setInterval(renderCollectStatus, 10 * 60 * 1000); // 창을 켜 둔 채로 있어도 늦어지면 바뀌게
 
 function renderTabsAndDate() {
   const tabsRow = document.getElementById('tabsRow');

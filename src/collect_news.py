@@ -12,6 +12,7 @@ import yaml
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
@@ -228,6 +229,9 @@ def press_display_name(known_press, link):
     except Exception:
         return "미상"
 
+NAVER_FETCH = {"keywords": 0, "failed": 0, "items": 0}  # 이번 실행의 검색어 수·실패한 검색어 수·받은 기사 수(수집 상태 기록용)
+
+
 def get_naver_news_24h(keyword, since=None):
     """since(KST datetime)를 주면 24시간 대신 그 시각 이후 기사를 찾는다(지난 기사 다시 받기).
     네이버는 검색어 하나당 최신순 1,000건까지만 주므로 그보다 많으면 오래된 쪽이 빠진다."""
@@ -235,7 +239,8 @@ def get_naver_news_24h(keyword, since=None):
     headers = {"X-Naver-Client-Id": NAVER_CLIENT_ID, "X-Naver-Client-Secret": NAVER_CLIENT_SECRET}
     time_threshold = since or (datetime.now(KST) - timedelta(hours=24))
     start = 1
-    
+    failed = False
+
     while start <= 1000:
         url = f"https://openapi.naver.com/v1/search/news.json?query={keyword}&display=100&start={start}&sort=date"
         try:
@@ -254,8 +259,17 @@ def get_naver_news_24h(keyword, since=None):
                     except Exception: valid_items.append(item)
                 if stop_fetching: break
                 start += 100
-            else: break
-        except Exception: break
+            else:
+                print(f"[네이버 검색 실패] '{keyword}' {start}번째부터: HTTP {res.status_code}")
+                failed = True
+                break
+        except Exception as e:
+            print(f"[네이버 검색 예외] '{keyword}' {start}번째부터: {type(e).__name__}")
+            failed = True
+            break
+    NAVER_FETCH["keywords"] += 1
+    NAVER_FETCH["failed"] += failed
+    NAVER_FETCH["items"] += len(valid_items)
     return valid_items
 
 # 연합뉴스 포토(PYH)는 현장 사진 한 장마다 별도 기사 ID로 올라오고 제목(캡션)을 거의
@@ -2671,6 +2685,20 @@ def _save_body_recheck_log(log):
         print(f"[본문 재확인 기록 예외 - 건너뜀] {e}")
 
 
+def record_collect_status(rows):
+    if not NAVER_FETCH["items"]:
+        collect_status.fail("news", f"네이버 뉴스를 한 건도 받지 못함(검색어 {NAVER_FETCH['keywords']}개 중 {NAVER_FETCH['failed']}개 오류)")
+        return
+    if NAVER_FETCH["failed"]:
+        collect_status.problem(f"검색어 {NAVER_FETCH['keywords']}개 중 {NAVER_FETCH['failed']}개 검색 실패")
+    unanalyzed = sum(r[6] == "판단 실패" for r in rows)
+    if unanalyzed:
+        # 몇 건은 늘 있고 다음 실행에서 다시 분석하므로, 많을 때만 경고로 친다.
+        many = unanalyzed >= 20 and unanalyzed >= len(rows) * 0.2
+        (collect_status.problem if many else collect_status.note)(f"AI 분석 대기 {unanalyzed}건(목록에서 숨김)")
+    collect_status.done("news")
+
+
 def main():
     today_str = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
     all_articles = []
@@ -2987,6 +3015,8 @@ def main():
         save_keyword_stats(all_articles, rows, rejected, kw_seen, today_str)
         save_news_descriptions(rows, {a["link"]: a["description"] for a in all_articles})
         save_gemini_usage("collect_news.py(뉴스)", len(rows), today_str)
+    if not backfill_since:  # 지난 기사 다시 받기는 평소 수집이 아니라서 상태에 적지 않는다
+        record_collect_status(rows)
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("news", main)

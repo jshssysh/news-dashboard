@@ -69,6 +69,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # "06시대 실행만" 도는 수집기(심·판결·법령)가 단계 시작 시각 대신 이 시각으로 판정한다
+      # (src/collect_status.py run_started). 앞 단계가 길어져 07시를 넘겨도 거르지 않게 하려는 것이다.
+      - name: 실행 시작 시각 기록
+        run: echo "RUN_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: 저장소 체크아웃
         uses: actions/checkout@v4
 

@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 from collect_subordinate_laws import OTHER_MINISTRY_LAWS, EXCLUDE_NAME_KEYWORDS
 
@@ -255,8 +256,9 @@ def load_cache():
 def main():
     skip_wait = os.environ.get("SUBORDINATE_LAWS_SKIP_WAIT", "").strip().lower() == "true"
     now = datetime.now(KST)
-    if not skip_wait and now.hour != 6:
-        print(f"[법령 조문·행정규칙 수집] 하루 1번(06시대)만 실행 - 이번 실행({now.strftime('%a %H:%M')})은 건너뜁니다.")
+    started = collect_status.run_started()  # 단계가 아니라 실행 전체의 시작 시각
+    if not skip_wait and started.hour != 6:
+        print(f"[법령 조문·행정규칙 수집] 하루 1번(06시대)만 실행 - 이번 실행({started.strftime('%a %H:%M')})은 건너뜁니다.")
         return
     if LAW_API_OC == "test":
         print("[경고] LAW_GO_KR_OC가 없어 데모키(test)로 호출합니다.")
@@ -270,9 +272,11 @@ def main():
         current = list_current_laws()
     except Exception:
         print(f"[법령 목록 조회 실패] 기존 파일을 그대로 둡니다.\n{traceback.format_exc()}")
+        collect_status.fail("lawtexts", "법제처 접속 실패")
         return
     if not current:
         print("[경고] 현행 법령 목록이 비었습니다(키·IP 오류일 수 있음) - law_texts.json을 덮어쓰지 않습니다.")
+        collect_status.fail("lawtexts", "법제처에서 빈 목록을 받음")
         return
     laws = {}
     for mst, meta in current.items():
@@ -288,6 +292,7 @@ def main():
         except Exception:
             stats["law_fail"] += 1
             print(f"[법령 본문 실패] {meta['name']} (MST {mst}):\n{traceback.format_exc()}")
+            collect_status.problem(f"{meta['name']} 조문 조회 실패")
 
     # 별표·서식 파일 목록은 법률 이름 묶음(법률 + 그 시행령·시행규칙)으로 받는다.
     groups = {}
@@ -305,6 +310,7 @@ def main():
             stats["files_new"] += 1
         except Exception:
             print(f"[별표·서식 목록 실패] {base}:\n{traceback.format_exc()}")
+            collect_status.problem(f"{base} 별표·서식 조회 실패")
             if base in old_files:
                 law_files[base] = old_files[base]
 
@@ -314,6 +320,7 @@ def main():
         rule_files = list_rule_byl_files()
     except Exception:
         print(f"[행정규칙 목록 조회 실패] 지난 행정규칙을 그대로 씁니다.\n{traceback.format_exc()}")
+        collect_status.problem("행정규칙 목록 조회 실패")
         rule_list, rule_files, rules = {}, None, old_rules
     for seq, meta in rule_list.items():
         old = old_rules.get(seq)
@@ -327,6 +334,7 @@ def main():
             except Exception:
                 stats["rule_fail"] += 1
                 print(f"[행정규칙 본문 실패] {meta['name']} ({seq}):\n{traceback.format_exc()}")
+                collect_status.problem(f"{meta['name']} 본문 조회 실패")
                 continue
         if rule_files is not None:
             rules[seq]["files"] = rule_files.get(seq, [])
@@ -336,6 +344,7 @@ def main():
     out = {"laws": laws, "rules": rules, "lawFiles": law_files}
     if {k: cache.get(k) for k in out} == out:
         print("[법령 조문·행정규칙 수집] 바뀐 내용이 없어 law_texts.json을 그대로 둡니다.")
+        collect_status.done("lawtexts")
         return
     out = {"updated": now.strftime("%Y-%m-%d %H:%M"), **out}
     with open(LAW_TEXTS_PATH, "w", encoding="utf-8") as f:
@@ -346,7 +355,8 @@ def main():
     print(f"[법령 조문·행정규칙 수집 완료] 법령 {len(laws)}개(새로 {stats['law_new']}, 실패 {stats['law_fail']}) "
           f"조문 {n_art} 별표 {n_byl} / 행정규칙 {len(rules)}개(새로 {stats['rule_new']}, 실패 {stats['rule_fail']}) "
           f"조문 {n_rart} / 별표·서식 목록 새로 {stats['files_new']}묶음 / {os.path.getsize(LAW_TEXTS_PATH) / 1024:.0f}KB")
+    collect_status.done("lawtexts")
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("lawtexts", main)
