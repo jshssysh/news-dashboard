@@ -44,6 +44,7 @@ import yaml
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 LAW_API_OC = os.environ.get("LAW_GO_KR_OC", "").strip() or "test"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip().replace('"', '').replace("'", "")
@@ -169,6 +170,7 @@ def fetch_ftc_list(days=LOOKBACK_DAYS, max_pages=10):
             res = get_law_api_with_retry(f"{LAW_API_BASE}/lawSearch.do", params)
             if res.status_code != 200:
                 print(f"[의결서 목록 조회 실패] {page}페이지: status={res.status_code} body={res.text[:200]}")
+                collect_status.problem("공정위 의결서 목록 조회 실패")
                 break
             root = ET.fromstring(res.content)
             items = root.findall(".//ftc")
@@ -192,6 +194,7 @@ def fetch_ftc_list(days=LOOKBACK_DAYS, max_pages=10):
                 break
         except Exception:
             print(f"[의결서 목록 조회 예외] {page}페이지:\n{traceback.format_exc()}")
+            collect_status.problem("공정위 의결서 목록 조회 실패")
             break
         time.sleep(0.2)
     return rows
@@ -210,6 +213,7 @@ def fetch_prec_list(keywords, days=LOOKBACK_DAYS, max_pages=5):
                 res = get_law_api_with_retry(f"{LAW_API_BASE}/lawSearch.do", params)
                 if res.status_code != 200:
                     print(f"[판례 목록 조회 실패] '{kw}' {page}페이지: status={res.status_code}")
+                    collect_status.problem(f"판례 '{kw}' 조회 실패")
                     break
                 root = ET.fromstring(res.content)
                 items = root.findall(".//prec")
@@ -238,6 +242,7 @@ def fetch_prec_list(keywords, days=LOOKBACK_DAYS, max_pages=5):
                     break
             except Exception:
                 print(f"[판례 목록 조회 예외] '{kw}' {page}페이지:\n{traceback.format_exc()}")
+                collect_status.problem(f"판례 '{kw}' 조회 실패")
                 break
             time.sleep(0.2)
     return rows
@@ -301,15 +306,18 @@ def fetch_ftc_site_list(days=FTC_SITE_LOOKBACK_DAYS, max_pages=FTC_SITE_MAX_PAGE
             res = session.get(f"{FTC_SITE_BASE}/ocp/co/ltfr.do", params={"pageIndex": page}, timeout=30)
             if res.status_code != 200:
                 print(f"[공정위 사이트 목록 실패] {page}페이지: status={res.status_code}")
+                collect_status.note("공정위 사이트 접속 안 됨(법제처 자료만 받음)")
                 break
             text = res.text
         except Exception:
             print(f"[공정위 사이트 목록 예외] {page}페이지:\n{traceback.format_exc()}")
+            collect_status.note("공정위 사이트 접속 안 됨(법제처 자료만 받음)")
             break
         rows = [b for b in re.split(r"<tr[\s>]", text) if 'name="csno"' in b]
         if not rows:
             if page == 1:
                 print("[공정위 사이트 목록] 의결서 줄을 못 찾음 - 화면 구조가 바뀌었는지 확인 필요")
+                collect_status.problem("공정위 사이트에서 의결서 목록을 못 읽음")
             break
         reached_cutoff = False
         for b in rows:
@@ -584,9 +592,10 @@ def main():
     # 맞춰서 "체크=뭔가를 건너뛴다"로 통일했다).
     skip_wait = os.environ.get("DECISIONS_SKIP_WAIT", "").strip().lower() == "true"
     now = datetime.now(KST)
-    if not skip_wait and not (now.weekday() == 5 and now.hour == 6):
+    started = collect_status.run_started()  # 단계가 아니라 실행 전체의 시작 시각
+    if not skip_wait and not (started.weekday() == 5 and started.hour == 6):
         print(f"[결정문 수집] 주 1회(토요일 06시대)만 실행하도록 정해둬서, "
-              f"이번 실행({now.strftime('%a %H:%M')})은 건너뜁니다.")
+              f"이번 실행({started.strftime('%a %H:%M')})은 건너뜁니다.")
         return
 
     # 일수를 직접 정하고 싶을 때(초기 백필로 더 오래된 것까지 가져오기 등)는
@@ -650,6 +659,12 @@ def main():
     prec_rows = fetch_prec_list(keywords, days=prec_days, max_pages=50)
     print(f"[법제처 수집] 의결서/재결서 {len(ftc_rows)}건(최근 {ftc_days}일), "
           f"판례 {len(prec_rows)}건(최근 {prec_days}일) 조회")
+    # 이미 쌓인 기간까지 다시 훑으므로 정상이면 0건일 수 없다. 키 오류는 200에 빈 목록으로 온다.
+    ftc_listed, prec_listed = len(ftc_rows), len(prec_rows)
+    if not ftc_listed:
+        collect_status.problem("의결서 목록이 비어 있음")
+    if not prec_listed:
+        collect_status.problem("판례 목록이 비어 있음")
 
     # 이미 있는 건 빼고, 최신 결정일부터 한 실행에 NEW_PER_RUN_LIMIT건까지만 처리한다.
     # 판례는 키워드별로 따로 검색해 합친 목록이라 날짜순으로 다시 정렬한다.
@@ -820,8 +835,15 @@ def main():
         print("[경고] Gemini 무료 할당량을 초과해 이번 실행에서 남은 AI 요약을 건너뛰었습니다 - "
               "다음 실행 때 자동으로 재시도됩니다.")
 
+    def record_status():
+        if not ftc_listed and not prec_listed:
+            collect_status.fail("decisions", "법제처에서 의결서·판례 목록을 받지 못함")
+        else:
+            collect_status.done("decisions")
+
     if not new_records and not rechecked:
         print("[법제처 수집 완료] 새로 추가할 건 없음")
+        record_status()
         return
 
     new_df = pd.DataFrame(new_records)
@@ -838,7 +860,8 @@ def main():
     combined.to_csv(DECISION_LIST_PATH, index=False, encoding="utf-8-sig")
     added = len(new_records) - retried
     print(f"[법제처 수집 완료] 신규 {added}건 추가, AI요약 보완 {retried}건 → 누적 {len(combined)}건")
+    record_status()
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("decisions", main)

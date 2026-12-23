@@ -46,6 +46,7 @@ import yaml
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta, timezone
 
@@ -198,6 +199,18 @@ def _extract_rows(payload, service_id):
     return []
 
 
+def _total_count(payload, service_id):
+    """응답 head의 list_total_count(전체 건수). 못 찾으면 0."""
+    try:
+        for block in payload.get(service_id) or []:
+            for h in block.get("head") or []:
+                if "list_total_count" in h:
+                    return int(h["list_total_count"])
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return 0
+
+
 def get_assembly_api_with_retry(url, params, timeout=15, retries=2, retry_wait=10):
     """국회 열린국회정보 API 호출을 감싸서, 접속 실패(타임아웃 등)면 짧게 대기 후
     재시도한다. 이 API가 통째로 잠깐 안 붙는 경우가 있는데, 그때 첫 페이지 호출부터
@@ -224,6 +237,7 @@ def fetch_all_rows(service_id, label, extra_params=None):
     첫 페이지가 비어 있는 것도(키 문제·필수값 누락 등) 덜 받은 것으로 본다.
     """
     results = []
+    total = 0
     p_index = 1
     while p_index <= 300:  # 안전장치: 무한 루프 방지 (최대 3만 건)
         params = {"Type": "json", "pIndex": p_index, "pSize": 100, **(extra_params or {})}
@@ -236,7 +250,12 @@ def fetch_all_rows(service_id, label, extra_params=None):
                 if p_index == 1:
                     print(f"[{label} 전체조회 - 결과 없음] status={res.status_code} body={res.text[:300]}")
                     return results, False
+                # 중간 페이지가 비었으면 전체 건수와 비교한다 - 오류 응답이면 뒷부분이 통째로 빠진 것이다.
+                if total and len(results) < total:
+                    print(f"[{label} 전체조회 - 중간에 끊김] {p_index}페이지: {len(results)}/{total}건 body={res.text[:300]}")
+                    return results, False
                 break
+            total = _total_count(res.json(), service_id) or total
             results.extend(rows)
             if p_index % 20 == 0:
                 print(f"[{label} 전체조회] {p_index}페이지까지 누적 {len(results)}건")
@@ -1186,6 +1205,14 @@ def main():
     if prev_status and len(seen) < len(prev_status) * 0.3:
         print(f"[경고] 이번 수집 결과({len(seen)}건)가 기존({len(prev_status)}건)보다 크게 적습니다. "
               f"API 오류로 의심되어 bill_list.csv를 덮어쓰지 않고 종료합니다.")
+        collect_status.fail("bills", f"받은 법안이 {len(seen)}건뿐(기존 {len(prev_status)}건)이라 기존 목록 유지")
+        return
+    # 목록 셋 중 하나라도 끝까지 못 받았으면 빠진 법안이 있는 목록이므로 덮어쓰지 않는다
+    # (예전엔 30%만 넘으면 덮어써서 법안 일부가 화면에서 사라질 수 있었다). 다음 실행에서 다시 받는다.
+    if prev_status and not fetch_complete:
+        print(f"[경고] 법안 목록을 끝까지 받지 못했습니다({len(seen)}건, 기존 {len(prev_status)}건). "
+              f"bill_list.csv를 덮어쓰지 않고 종료합니다.")
+        collect_status.fail("bills", f"국회 법안 목록을 끝까지 받지 못해({len(seen)}건) 기존 목록 유지")
         return
 
     prev_summaries = load_previous_summaries()
@@ -1273,6 +1300,11 @@ def main():
     df.to_csv(BILL_LIST_PATH, index=False, encoding="utf-8-sig")
     print(f"[입법 수집 완료] {len(bills)}건 -> {BILL_LIST_PATH}")
     append_status_log(bills, prev_bills, fetch_complete, now_str)
+    if not current_members:
+        collect_status.problem("의원 정보를 받지 못함")
+    if not fetch_complete:
+        collect_status.problem("법안 목록을 끝까지 받지 못함")
+    collect_status.done("bills")
     try:
         collect_focus_bill_meetings(bills, now_str, list(keywords_map))
     except Exception:
@@ -1282,4 +1314,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("bills", main)

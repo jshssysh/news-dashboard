@@ -69,6 +69,7 @@ LAW_TEXTS = _p("data", "law", "law_texts.json")
 LEGISLATIVE_NOTICE_LIST = _p("data", "law", "legislative_notice_list.csv")
 
 # 공통
+COLLECT_STATUS = _p("data", "collect_status.json")  # 분야별 마지막 수집 시각·실패 여부(collect_status.py)
 GEMINI_USAGE = _p("data", "gemini_usage.csv")
 
 # ── 화면 (generate_html.py → docs/, GitHub Pages가 그대로 보여 줌) ──

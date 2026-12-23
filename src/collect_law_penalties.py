@@ -39,6 +39,7 @@ import requests
 import pandas as pd
 
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 LAW_API_OC = os.environ.get("LAW_GO_KR_OC", "").strip() or "test"
 KST = timezone(timedelta(hours=9))
@@ -220,6 +221,7 @@ def fetch_all_law_bodies(laws):
             bodies[law["abbr"]] = fetch_law_body(law["mst"])
         except Exception:
             print(f"[법령 조회 실패] {law['name']} (MST={law['mst']}):\n{traceback.format_exc()}")
+            collect_status.problem(f"{law['name']} 조문 조회 실패")
         if (i + 1) % 10 == 0:
             print(f"[법령 조회] {i + 1}/{len(laws)}건 처리")
         time.sleep(0.2)
@@ -267,9 +269,10 @@ def main():
     # 통해 넘어옴 - collect_decisions.py의 DECISIONS_SKIP_WAIT과 같은 규칙).
     skip_wait = os.environ.get("LAW_PENALTIES_SKIP_WAIT", "").strip().lower() == "true"
     now = datetime.now(KST)
-    if not skip_wait and not (now.weekday() == 5 and now.hour == 6):
+    started = collect_status.run_started()  # 단계가 아니라 실행 전체의 시작 시각
+    if not skip_wait and not (started.weekday() == 5 and started.hour == 6):
         print(f"[법령 벌칙/과징금 수집] 주 1회(토요일 06시대)만 실행하도록 정해둬서, "
-              f"이번 실행({now.strftime('%a %H:%M')})은 건너뜁니다.")
+              f"이번 실행({started.strftime('%a %H:%M')})은 건너뜁니다.")
         return
 
     if LAW_API_OC == "test":
@@ -277,6 +280,11 @@ def main():
 
     laws = fetch_ftc_laws()
     print(f"[공정위 소관 법령 목록] {len(laws)}건")
+    if not laws:
+        # 여기서 멈추지 않으면 아래 추가 법령 몇 개만으로 목록 전체를 덮어쓴다.
+        print("[경고] 공정위 소관 법령 목록이 비었습니다 - law_penalty_list.csv를 덮어쓰지 않습니다.")
+        collect_status.fail("penalties", "법제처에서 공정위 소관 법령 목록을 받지 못함")
+        return
     for name in EXTRA_LAW_NAMES:
         extra = fetch_named_laws(name)
         print(f"[추가 법령 검색] '{name}' -> {[l['name'] for l in extra]}")
@@ -288,6 +296,7 @@ def main():
     rows = build_rows(laws, bodies)
     if not rows:
         print("[경고] 벌칙/과징금 조문을 하나도 못 찾았습니다 - law_penalty_list.csv를 덮어쓰지 않습니다.")
+        collect_status.fail("penalties", "벌칙·과징금 조문을 하나도 받지 못함")
     else:
         for r in rows:
             r["최종수집일"] = now_str
@@ -295,7 +304,8 @@ def main():
         df.sort_values("개정일", ascending=False, inplace=True)
         df.to_csv(LAW_PENALTY_LIST_PATH, index=False, encoding="utf-8-sig")
         print(f"[법령 벌칙/과징금 수집 완료] {len(rows)}건 ({df['법령명'].nunique()}개 법령) -> {LAW_PENALTY_LIST_PATH}")
+        collect_status.done("penalties")
 
 
 if __name__ == "__main__":
-    main()
+    collect_status.run("penalties", main)

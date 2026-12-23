@@ -26,6 +26,7 @@ import pandas as pd
 
 import bill_issues
 import paths  # 저장소 안 파일 경로(paths.py)
+import collect_status  # 분야별 수집 성공·실패 기록
 
 KST = timezone(timedelta(hours=9))
 
@@ -1398,6 +1399,38 @@ def dump_json(path, rows):
     return len(text.encode("utf-8"))
 
 
+# 화면에 보일 분야 순서·이름과, 마지막 수집이 몇 시간을 넘으면 "늦어짐"으로 볼지.
+# 뉴스·법안은 18:01 다음이 06:01이라 최대 12시간 + 실행 시간, 매일 06시 수집은 24시간, 토요일 수집은 7일에 여유를 더했다.
+COLLECT_AREAS = [
+    ("news", "뉴스", 14), ("bills", "법안", 14), ("decisions", "심·판결", 7 * 24 + 3),
+    ("sublaws", "법령 공포·시행", 26), ("lawtexts", "법령 조문·행정규칙", 26), ("notices", "입법예고", 26),
+]
+
+
+def load_collect_status():
+    """수집기들이 남긴 분야별 수집 상태(collect_status.py). 늦어졌는지는 브라우저가 지금 시각으로
+    판정한다 - 워크플로가 아예 안 돌면 이 파일도 화면도 옛것 그대로라 여기서는 알 수 없다."""
+    status = collect_status.load()
+    # 기록이 아직 없는 분야(기능을 넣은 직후)는 자료 파일에 적힌 수집 시각으로 채운다.
+    fallback = {"news": (paths.NEWS_LIST, "수집일자"), "bills": (paths.BILL_LIST, "최종수집일"),
+                "sublaws": (paths.SUBORDINATE_LAW_LIST, "최종수집일"),
+                "notices": (paths.LEGISLATIVE_NOTICE_LIST, "최종수집일")}
+    rows = []
+    for key, label, max_hours in COLLECT_AREAS:
+        s = status.get(key, {})
+        last_ok = s.get("lastOk", "")
+        if not last_ok and key in fallback:
+            path, col = fallback[key]
+            try:
+                last_ok = pd.read_csv(path, usecols=[col], dtype=str, keep_default_na=False,
+                                      encoding="utf-8-sig")[col].max()
+            except (OSError, ValueError) as e:
+                print(f"[수집 상태] {label} 수집 시각을 읽지 못함: {e}")
+        rows.append({"label": label, "maxHours": max_hours, "lastOk": last_ok if isinstance(last_ok, str) else "",
+                     "lastTry": s.get("lastTry", ""), "state": s.get("state", ""), "detail": s.get("detail", "")})
+    return rows
+
+
 def build():
     df = load_data()
     news_rows = [row_to_dict(r) for _, r in df.iterrows()] if not df.empty else []
@@ -1432,6 +1465,8 @@ def build():
     html = html.replace("__BILL_DATE_STATS_JSON__", date_stats_json.replace("</", "<\\/"))
     html = html.replace("__BILL_STATS_JSON__", stats_json.replace("</", "<\\/"))
     html = html.replace("__GENERATED_AT__", now_kst)
+    status_json = json.dumps(load_collect_status(), ensure_ascii=False, allow_nan=False)
+    html = html.replace("__COLLECT_STATUS_JSON__", status_json.replace("</", "<\\/"))
     focus_total, focus_with_text = build_focus_bills_page(bills, now_kst)
 
     os.makedirs(OUT_DIR, exist_ok=True)
