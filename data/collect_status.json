@@ -1,31 +1,43 @@
 {
  "news": {
-  "lastTry": "2026-12-25 18:05",
-  "lastOk": "2026-12-25 18:05",
+  "lastTry": "2026-12-26 06:04",
+  "lastOk": "2026-12-26 06:04",
   "state": "ok",
-  "detail": ""
+  "detail": "AI 분석 대기 1건(목록에서 숨김)"
  },
  "bills": {
-  "lastTry": "2026-12-25 18:15",
-  "lastOk": "2026-12-25 18:15",
+  "lastTry": "2026-12-26 06:16",
+  "lastOk": "2026-12-26 06:16",
   "state": "ok",
   "detail": ""
  },
  "sublaws": {
-  "lastTry": "2026-12-25 06:32",
-  "lastOk": "2026-12-25 06:32",
+  "lastTry": "2026-12-26 06:37",
+  "lastOk": "2026-12-26 06:37",
   "state": "ok",
   "detail": ""
  },
  "lawtexts": {
-  "lastTry": "2026-12-25 06:37",
-  "lastOk": "2026-12-25 06:37",
+  "lastTry": "2026-12-26 06:41",
+  "lastOk": "2026-12-26 06:41",
   "state": "ok",
   "detail": ""
  },
  "notices": {
-  "lastTry": "2026-12-25 06:40",
-  "lastOk": "2026-12-25 06:40",
+  "lastTry": "2026-12-26 06:44",
+  "lastOk": "2026-12-26 06:44",
+  "state": "ok",
+  "detail": ""
+ },
+ "decisions": {
+  "lastTry": "2026-12-26 06:30",
+  "lastOk": "2026-12-26 06:30",
+  "state": "ok",
+  "detail": ""
+ },
+ "penalties": {
+  "lastTry": "2026-12-26 06:32",
+  "lastOk": "2026-12-26 06:32",
   "state": "ok",
   "detail": ""
  }
