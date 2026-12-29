@@ -1,33 +1,33 @@
 {
  "news": {
-  "lastTry": "2026-12-29 18:26",
-  "lastOk": "2026-12-29 18:26",
+  "lastTry": "2026-12-30 06:16",
+  "lastOk": "2026-12-30 06:16",
   "state": "ok",
-  "detail": "AI 분석 대기 53건(목록에서 숨김)"
+  "detail": "AI 분석 대기 16건(목록에서 숨김)"
  },
  "bills": {
-  "lastTry": "2026-12-29 18:39",
+  "lastTry": "2026-12-30 06:25",
   "lastOk": "2026-12-29 18:39",
-  "state": "ok",
-  "detail": ""
+  "state": "fail",
+  "detail": "받은 법안이 0건뿐(기존 18813건)이라 기존 목록 유지"
  },
  "sublaws": {
-  "lastTry": "2026-12-29 06:38",
+  "lastTry": "2026-12-30 06:27",
   "lastOk": "2026-12-29 06:38",
-  "state": "ok",
-  "detail": ""
+  "state": "fail",
+  "detail": "법제처 접속 실패"
  },
  "lawtexts": {
-  "lastTry": "2026-12-29 06:42",
+  "lastTry": "2026-12-30 06:29",
   "lastOk": "2026-12-29 06:42",
-  "state": "ok",
-  "detail": ""
+  "state": "fail",
+  "detail": "법제처 접속 실패"
  },
  "notices": {
-  "lastTry": "2026-12-29 06:46",
+  "lastTry": "2026-12-30 06:30",
   "lastOk": "2026-12-29 06:46",
-  "state": "ok",
-  "detail": ""
+  "state": "fail",
+  "detail": "국민참여입법센터 접속 실패"
  },
  "decisions": {
   "lastTry": "2026-12-26 06:30",
