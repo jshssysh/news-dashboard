@@ -1,33 +1,33 @@
 {
  "news": {
-  "lastTry": "2026-12-30 18:29",
-  "lastOk": "2026-12-30 18:29",
+  "lastTry": "2026-12-31 06:13",
+  "lastOk": "2026-12-31 06:13",
   "state": "ok",
-  "detail": "AI 분석 대기 30건(목록에서 숨김)"
+  "detail": "AI 분석 대기 2건(목록에서 숨김)"
  },
  "bills": {
-  "lastTry": "2026-12-30 18:41",
-  "lastOk": "2026-12-30 18:41",
+  "lastTry": "2026-12-31 06:28",
+  "lastOk": "2026-12-31 06:28",
   "state": "ok",
   "detail": ""
  },
  "sublaws": {
-  "lastTry": "2026-12-30 06:27",
-  "lastOk": "2026-12-29 06:38",
-  "state": "fail",
-  "detail": "법제처 접속 실패"
+  "lastTry": "2026-12-31 06:45",
+  "lastOk": "2026-12-31 06:45",
+  "state": "ok",
+  "detail": ""
  },
  "lawtexts": {
-  "lastTry": "2026-12-30 06:29",
-  "lastOk": "2026-12-29 06:42",
-  "state": "fail",
-  "detail": "법제처 접속 실패"
+  "lastTry": "2026-12-31 06:51",
+  "lastOk": "2026-12-31 06:51",
+  "state": "ok",
+  "detail": ""
  },
  "notices": {
-  "lastTry": "2026-12-30 06:30",
-  "lastOk": "2026-12-29 06:46",
-  "state": "fail",
-  "detail": "국민참여입법센터 접속 실패"
+  "lastTry": "2026-12-31 06:54",
+  "lastOk": "2026-12-31 06:54",
+  "state": "ok",
+  "detail": ""
  },
  "decisions": {
   "lastTry": "2026-12-26 06:30",
