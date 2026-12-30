@@ -1610,7 +1610,7 @@ ISSUE_AUTO_MERGE_LOG_DAYS = 30
 # 판정 캐시: 같은 판정 기준(아래 버전)으로 최근 며칠 안에 "다른 사건"이라 답한 쌍은, 양쪽 기사 수가
 # 크게 늘지 않았으면 다시 묻지 않는다(11/17~18 실행 4번에서 89번 물은 '다른 사건' 중 고유 쌍은 42개였다).
 # 비워 둔 자리는 다음으로 비슷한 쌍이 채운다. 판정 프롬프트를 바꾸면 버전을 올려 옛 판정을 버린다.
-ISSUE_AUTO_MERGE_JUDGE_VERSION = "2026-11-18 사건기준"
+ISSUE_AUTO_MERGE_JUDGE_VERSION = "2026-12-31 거래단계"
 ISSUE_AUTO_MERGE_RECHECK_DAYS = 3
 ISSUE_AUTO_MERGE_RECHECK_GROWTH = (5, 0.5)   # 한쪽이라도 max(5건, 50%) 넘게 늘면 다시 묻는다
 ISSUE_MERGES = {}  # 이번 실행에 합친 {없앤 이슈: 남긴 이슈} - save_and_merge_data가 기존 행에도 반영
@@ -1631,6 +1631,9 @@ def judge_same_event_with_gemini(pairs):
 - 한 기관이 한 번 낸 발표·평가·처분을 회사마다 따로 쓴 기사. 회사 이름이 달라도 true
   (예: 동반성장지수 결과 "A사 최우수" ↔ "B사 최우수", 한국ESG기준원 ESG 등급 "A사 통합 A+" ↔ "B사 A등급",
    한 번의 담합 제재에서 "A증권 과징금" ↔ "B증권 과징금")
+- 같은 회사들 사이의 같은 거래(기업결합·인수합병·주식교환)는 진행 단계가 달라도 true
+  (예: 결합 신고·심사 지연·관련 규제 논란·임원 사의·승인 또는 불허 결정·주가 반응·불복 소송)
+- 길게 이어지는 한 사건(경영권 분쟁, 한 회사의 연속 제재 절차)의 단계별 기사도 true
 다른 사건(false):
 - 같은 회사라도 다른 일(예: 과징금 처분 ↔ 조사 거부 소송, 실적 발표 ↔ 제재, 지배구조 ↔ 상생 활동)
 - 서로 다른 주체가 각자 따로 한 일(예: 각 회사가 따로 연 협력사 행사·협약, 서로 다른 지자체의 비슷한 정책)
@@ -1691,17 +1694,74 @@ def _grew_since(prev, a, b, counts):
     return False
 
 
+ISSUE_DEAL_WORDS = re.compile(r"결합|인수|합병|빅딜|주식교환|M&A")
+ISSUE_DEAL_STRIP = re.compile(r"및|기업결합|인수합병|결합심사|결합|인수|합병|빅딜|주식교환|심사|승인|추진|논란|연기|지연|불허|무산|M&A")
+ISSUE_DEAL_SUFFIX = re.compile(r"파이낸셜|홀딩스|지주|그룹|주식회사")
+ISSUE_DEAL_KEY_MIN = 5   # "삼성전자 인수합병"처럼 당사자 하나뿐인 이름은 묶지 않는다
+
+
+def issue_name_key(name):
+    """이름만 보고 같은 이슈로 볼 열쇠(2026-12-31). Gemini가 띄어쓰기·회사 표기만 다르게 지은 이름
+    ("네이버두나무 기업결합"·"네이버파이낸셜 두나무 결합"·"네이버 두나무 인수")이 따로 카드가 되고,
+    자동 합치기도 '다른 사건'으로 판정해 네이버·두나무 기사가 15개 카드로 흩어졌다.
+    - 기업결합·인수·합병 이름: 거래 단어·진행 단어(심사·지연·논란 등)와 회사 꼬리(파이낸셜·홀딩스 등)를 빼고
+      남은 당사자 글자가 같으면 같은 거래로 본다.
+    - 그 밖의 이름: 띄어쓰기·문장부호만 다를 때만 같다("한미약품 경영권분쟁" = "한미약품 경영권 분쟁").
+    빈 문자열이면 이름으로는 묶지 않는다."""
+    k = re.sub(r"[^가-힣A-Za-z0-9&]", "", str(name or ""))
+    if ISSUE_DEAL_WORDS.search(k):
+        k = ISSUE_DEAL_SUFFIX.sub("", ISSUE_DEAL_STRIP.sub("", k))
+        return "거래:" + k if len(k) >= ISSUE_DEAL_KEY_MIN else ""
+    return k if len(k) >= 4 else ""
+
+
 def plan_issue_merges(names, cents, titles_by_issue, counts, protected):
     """같은 사건으로 확인된 이슈 쌍을 합칠 계획 {없앨 이슈: 남길 이슈}과 기록 행을 돌려준다.
     protected: 사람이 정정(config/news_overrides.csv)에 쓴 이슈 이름. 정정은 실행마다 다시 적용되므로
     그 이름을 없애면 정정 대상 기사가 매번 도로 갈라진다 - 그런 이름은 남기는 쪽으로만 쓰고,
-    둘 다 정정 이름이면 합치지 않는다."""
+    둘 다 정정 이름이면 합치지 않는다.
+    이름 열쇠(issue_name_key)가 같은 이슈는 Gemini에 묻지 않고 먼저 합친다(한도가 없어도 돈다)."""
     import numpy as np
+    parent = {}
+
+    def find(x):
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+
+    def keep_rank(x):  # 정정 이름 > 기사 많은 쪽
+        return (x in protected, counts.get(x, 0))
+
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+    log = []
+    by_key = {}
+    for n in names:
+        k = issue_name_key(n)
+        if k:
+            by_key.setdefault(k, []).append(n)
+    for k, group in by_key.items():
+        group = sorted(set(group), key=keep_rank, reverse=True)
+        for other in group[1:]:
+            ra, rb = find(group[0]), find(other)
+            if ra == rb:
+                continue
+            if ra in protected and rb in protected:
+                merged = "건너뜀(둘 다 정정 이름)"
+            else:
+                keep, drop = (ra, rb) if keep_rank(ra) >= keep_rank(rb) else (rb, ra)
+                parent[drop] = keep
+                merged = f"합침 → {keep}"
+            log.append((now, group[0], other, "", counts.get(group[0], 0), counts.get(other, 0), "이름 같음", merged,
+                        " / ".join((titles_by_issue.get(group[0]) or [])[:2]),
+                        " / ".join((titles_by_issue.get(other) or [])[:2]), ISSUE_AUTO_MERGE_JUDGE_VERSION))
+    if log:
+        print(f"[이슈 자동 합치기] 이름만 다른 이슈 {len(log)}쌍을 Gemini 없이 합침")
+
     if not GEMINI_API_KEY or len(cents) < 2:
-        return {}, []
+        return {x: find(x) for x in parent}, log
     if gemini_daily_exhausted() or GEMINI_OVERLOAD["waited"] >= ISSUE_AUTO_MERGE_SKIP_WAITED:
         print(f"[이슈 자동 합치기] Gemini 한도 소진·장애(503 대기 {GEMINI_OVERLOAD['waited']}초)로 이번엔 건너뜀")
-        return {}, []
+        return {x: find(x) for x in parent}, log
     C = np.vstack(cents)
     sim = C @ C.T
     iu = np.triu_indices(len(names), 1)
@@ -1714,7 +1774,7 @@ def plan_issue_merges(names, cents, titles_by_issue, counts, protected):
         if s < ISSUE_AUTO_MERGE_MIN_SIM or len(pairs) >= ISSUE_AUTO_MERGE_MAX_PAIRS:
             break
         a, b = names[i], names[j]
-        if a == b or (a, b) in seen or (a in protected and b in protected):
+        if a == b or (a, b) in seen or (a in protected and b in protected) or find(a) == find(b):
             continue
         if not titles_by_issue.get(a) or not titles_by_issue.get(b):
             continue
@@ -1729,23 +1789,11 @@ def plan_issue_merges(names, cents, titles_by_issue, counts, protected):
     if reused:
         print(f"[이슈 자동 합치기] 최근 '다른 사건' 판정 재사용 {reused}쌍(다시 안 물음), 새로 물을 쌍 {len(pairs)}개")
     if not pairs:
-        return {}, []
+        return {x: find(x) for x in parent}, log
     same = set()
     for start in range(0, len(pairs), ISSUE_AUTO_MERGE_PAIRS_PER_CALL):
         same |= judge_same_event_with_gemini(pairs[start:start + ISSUE_AUTO_MERGE_PAIRS_PER_CALL])
 
-    parent = {}
-
-    def find(x):
-        while parent.get(x, x) != x:
-            x = parent[x]
-        return x
-
-    def keep_rank(x):  # 정정 이름 > 기사 많은 쪽
-        return (x in protected, counts.get(x, 0))
-
-    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
-    log = []
     for p in pairs:
         ra, rb = find(p["a"]), find(p["b"])
         verdict = p["id"] in same
@@ -2559,8 +2607,20 @@ def update_issue_display_names(news_path=paths.NEWS_LIST):
         now = datetime.now(KST).replace(tzinfo=None)
         old = pd.read_csv(ISSUE_DISPLAY_NAMES_PATH, dtype=str).fillna("") if os.path.exists(ISSUE_DISPLAY_NAMES_PATH) else \
             pd.DataFrame(columns=["이슈", "표시이름", "기사수", "갱신일시"])
+        all_cands = issue_display_candidates(df, now)
+        # 이름이 이제 기사들과 맞게 된 이슈는 예전 표시 이름을 지운다(2026-12-31). '네이버파이낸셜두나무
+        # 기업결합'은 12/21 기사 5건일 때 붙은 '플랫폼 빅딜 및 조건부 기업결합 심사'가, 12/30 결합 불허 기사
+        # 500여 건이 들어와 원래 이름이 맞게 된 뒤에도 14일 동안 그대로 남았다.
+        dt = pd.to_datetime(df["수집일자"], format="%Y-%m-%d %H:%M", errors="coerce")
+        recent = set(df.loc[dt >= now - timedelta(days=ISSUE_DISPLAY_RECENT_DAYS), "대표이슈"].dropna())
+        still = {i for i, _ in all_cands}
+        stale = old["이슈"].isin(recent) & ~old["이슈"].isin(still)
+        if stale.any():
+            print(f"[이슈 표시 이름] 이름이 맞게 된 이슈 {int(stale.sum())}개는 표시 이름을 지움: "
+                  + "; ".join(old.loc[stale, "이슈"].astype(str).tolist()[:10]))
+            old = old[~stale]
         known = {r["이슈"]: r["기사수"] for _, r in old.iterrows()}
-        cands = [(i, t) for i, t in issue_display_candidates(df, now) if known.get(i) != str(len(t))]
+        cands = [(i, t) for i, t in all_cands if known.get(i) != str(len(t))]
         cands = sorted(cands, key=lambda x: -len(x[1]))[:ISSUE_DISPLAY_MAX_PER_RUN]
         names = name_issues_with_gemini(cands)
         stamp = now.strftime("%Y-%m-%d %H:%M")
