@@ -199,6 +199,40 @@ def cap_unmatched_singletons(df):
     return df
 
 
+SINGLETON_NAME_MIN_OVERLAP = 0.15
+
+
+def _title_as_card_name(title, limit=28):
+    t = re.sub(r"\s*[\[\(【][^\]\)】]*[\]\)】]\s*", " ", str(title or ""))
+    t = re.sub(r"\s*(…|\.\.\.|···|⋯)\s*", "…", t).strip(" …-")
+    t = re.sub(r"\s+", " ", t)
+    return t[:limit].rstrip() + ("…" if len(t) > limit else "")
+
+
+def rename_unmatched_singletons(df):
+    """기사가 하나뿐인 카드의 이름이 그 기사 제목과 거의 안 겹치면 제목을 카드 이름으로 쓴다(2026-12-31).
+    Gemini가 결산·사설·연재처럼 여러 소식을 묶은 기사에 최근 이슈 이름 하나를 골라 붙여, 12/31 하루에만
+    '[코스피 2026년 결산] 외국인 232조원 순매도'에 '상장사 상법 개정', '[올해의 10대 뉴스] 롤러코스피'에
+    '노란봉투법 시행 노사관계', '[유럽스타트업열전]'에 '우버 기업결합 사전심사' 같은 이름이 붙었다.
+    한 건짜리 카드는 제목이 곧 내용이라 제목을 쓰면 틀릴 일이 없다. 데이터는 그대로 둔다."""
+    if df.empty:
+        return df
+    counts = df['대표이슈'].map(df['대표이슈'].value_counts())
+    mask = (counts == 1) & df['대표이슈'].notna() & (df['분야'] != '인사')
+    if not mask.any():
+        return df
+    df = df.copy()
+    for idx in df.index[mask]:
+        nb = _bigrams(df.at[idx, '대표이슈'])
+        if not nb:
+            continue
+        if len(nb & _bigrams(df.at[idx, '제목'])) / len(nb) < SINGLETON_NAME_MIN_OVERLAP:
+            new = _title_as_card_name(df.at[idx, '제목'])
+            if len(new) >= 4:
+                df.at[idx, '대표이슈'] = new
+    return df
+
+
 def tidy_personnel_issue_names(df):
     """인사가 아닌 분야로 옮긴 기사의 이슈 이름이 "○○○ 인사"면(인사 분류가 붙여 준 인물 이름) 알아볼 수 있는 이름으로 바꾼다.
     Gemini가 지은 화면 이름이 있으면 그 이름에서 '인사 및'만 빼고, 없으면 대표 기사 제목 앞부분을 쓴다."""
@@ -295,6 +329,7 @@ def load_data():
 
     df = apply_issue_merge_rules(df)
     df = cap_unmatched_singletons(df)
+    df = rename_unmatched_singletons(df)
     df, watch_cats = apply_watch_topics(df, watch_topics)
 
     issue_max = df.groupby('대표이슈')['중요도'].transform('max')
