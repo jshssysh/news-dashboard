@@ -339,9 +339,13 @@ def load_data():
 
     # 여러 당사자 기사가 묶인 이슈는 collect_news.py가 지은 공통 이름으로 보여 준다(issue_display_names.csv).
     # 데이터(news_list.csv)의 대표이슈는 그대로라, 덮어쓰기(config/news_overrides.csv)는 원래 이름으로 쓴다.
+    # 합치기 규칙(issue_merge_rules.csv)으로 사람이 정한 카드 이름은 덮지 않는다
+    # (규칙 이름이 원래 이슈 이름과 같으면 그 이슈의 자동 표시 이름이 합친 카드 전체 이름을 바꿔 버렸다).
     names = load_issue_display_names()
+    rule_names = {r[4] for r in load_issue_merge_rules()}
     if names:
-        df['대표이슈'] = df['대표이슈'].map(lambda t: names.get(t, t) if isinstance(t, str) else t)
+        df['대표이슈'] = df['대표이슈'].map(
+            lambda t: names.get(t, t) if isinstance(t, str) and t not in rule_names else t)
     return df
 
 
